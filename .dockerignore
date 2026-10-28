@@ -1,0 +1,16 @@
+node_modules
+dist
+.git
+.github
+.runtime
+test-results
+playwright-report
+.env
+.env.*
+.env2
+*.log
+**/node_modules
+**/.env
+**/.env.*
+desktop/shantou-pet/release
+desktop/shantou-pet/app/assets

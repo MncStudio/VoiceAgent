@@ -27,7 +27,10 @@ const schema = z.object({
   LIVEKIT_INTERNAL_URL: z.url().default('ws://127.0.0.1:7880'),
   LIVEKIT_API_KEY: z.string().default('devkey'),
   LIVEKIT_API_SECRET: z.string().default('secret'),
+  // 唤醒词，可用逗号分隔多个（第一个用于界面显示），如 你好小圆,你好小月。
   WAKE_WORD: z.string().default('你好超宝'),
+  // 唤醒词常被听成的近音写法，逗号分隔（如 你好小严,你好小云）：本地唤醒也会听这些读音，复核时也算唤醒。
+  WAKE_WORD_ALIASES: z.string().default(''),
   // 只说唤醒词时的语音应答，逗号分隔多条随机播报；设为空字符串则改为提示音。
   /** 唤醒词的拼音 token（可选，多个读法用 | 分隔）；留空按 WAKE_WORD 自动生成。 */
   WAKE_WORD_PINYIN: z.string().default(''),
@@ -41,6 +44,8 @@ const schema = z.object({
   // 唤醒链路是否叠加 RNNoise（浏览器已自带降噪，叠加可能损伤语音，建议实测对比）。
   KWS_DENOISE: z.enum(['true', 'false']).default('true'),
   PORT: z.coerce.number().default(3001),
+  // 同时在线的语音页面数量；失联连接由服务端心跳回收。
+  MAX_SESSIONS: z.coerce.number().int().min(1).max(256).default(32),
   // 监听地址，默认 0.0.0.0（本机和局域网都能访问）；只允许本机访问时填 127.0.0.1。
   // 只能填一个地址，误填成逗号分隔的多个地址时按 0.0.0.0 处理。
   HOST: z
@@ -59,6 +64,9 @@ const schema = z.object({
   INCOMPLETE_PAUSE_MS: z.coerce.number().min(800).max(8000).default(3000),
   // 每次提问都要先说唤醒词：关闭回答后的免唤醒追问和回答中本人开口即打断（唤醒词、“别说了 / 暂停”仍可打断）。
   WAKE_REQUIRED: z.enum(['true', 'false']).default('true'),
+  // 没唤醒时也识别开口的内容并写日志“[wake] 待机时未唤醒，听到：…”，排查唤醒词没喊醒 / 听错。
+  // 只写日志不触发对话；开启后待机时的说话声也会送去识别（有识别用量）。
+  WAKE_MISS_LOG: z.enum(['true', 'false']).default('true'),
   FOLLOWUP_MS: z.coerce.number().min(1000).max(30000).default(8000),
 });
 export type Config = z.infer<typeof schema>;

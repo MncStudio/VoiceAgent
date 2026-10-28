@@ -54,6 +54,44 @@ const flush = async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 describe('真实会话编排', () => {
+  it('未唤醒日志兼容 HTTP ASR 分段，等待迟于 1.5 秒返回的识别结果', async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let release!: (response: Response) => void;
+    const request = vi.fn(
+      (_url: unknown, _init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    vi.stubGlobal('fetch', request);
+    const { c, events } = harness(
+      undefined,
+      false,
+      { missLog: true, wakeRequired: true },
+      undefined,
+      new ParaformerHTTP('http://asr.test/transcribe'),
+    );
+    try {
+      c.handle({ type: 'vad', speaking: true, target: false });
+      await vi.advanceTimersByTimeAsync(20);
+      c.ingest(Buffer.alloc(3200));
+      expect(request).not.toHaveBeenCalled();
+      c.handle({ type: 'vad', speaking: false, target: false });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(request).toHaveBeenCalledOnce();
+      expect(request.mock.calls[0][1]?.signal?.aborted).not.toBe(true);
+      release(Response.json({ text: '今天吃什么' }));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(log).toHaveBeenCalledWith('[wake] 待机时未唤醒，听到：“今天吃什么”');
+      expect(events.some((e) => ['question', 'delta', 'done', 'error'].includes(e.type))).toBe(
+        false,
+      );
+      expect(c.state).toBe('IDLE');
+    } finally {
+      log.mockRestore();
+    }
+  });
   it('HTTP ASR 等待现场请求时不误判唤醒失败，结果返回后沿用当前问答流程', async () => {
     vi.useFakeTimers();
     let release!: (response: Response) => void;
@@ -406,6 +444,37 @@ describe('真实会话编排', () => {
 });
 
 describe('宿主流式回答', () => {
+  it('业务回答可等待超过两分钟，满十分钟仍未完成才超时', async () => {
+    vi.useFakeTimers();
+    const { c, events } = harness(undefined, false, { external: true, wakeRequired: true });
+    c.handle({ type: 'text', text: '耗时业务问题' });
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(events.some((e) => e.type === 'question')).toBe(true);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(c.state).toBe('THINKING');
+    await vi.advanceTimersByTimeAsync(480000 - 1);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(events.filter((e) => e.type === 'error')).toEqual([
+      { type: 'error', message: '业务回答超时，请重新提问。' },
+    ]);
+    expect(c.state).toBe('IDLE');
+  });
+
+  it('超过两分钟后正常收到完整业务回答，清除超时计时器', async () => {
+    vi.useFakeTimers();
+    const { c, events } = harness(undefined, false, { external: true, wakeRequired: true });
+    c.handle({ type: 'text', text: '耗时业务问题' });
+    await vi.advanceTimersByTimeAsync(180000);
+    const question = events.find((e) => e.type === 'question');
+    if (question?.type !== 'question') throw new Error('缺少宿主事件');
+    c.handle({ type: 'host-answer', turnId: question.turnId, text: '业务回答。', done: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.find((e) => e.type === 'done')).toMatchObject({ text: '业务回答。' });
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+  });
+
   it('只请求一次宿主问答，未结束就开始合成，并按顺序播完', async () => {
     const llm = {
       chat: vi.fn(async function* () {

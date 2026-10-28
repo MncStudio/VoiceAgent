@@ -11,6 +11,7 @@ import {
   isEcho,
   nextSegment,
   stripWake,
+  wakeList,
 } from './audio.js';
 import type { SemanticPolicy } from './semantic.js';
 import { AsyncQueue, Semaphore } from './providers/queue.js';
@@ -94,11 +95,28 @@ export class Conversation {
   private hostAnswer?: { turnId: string; queue: AsyncQueue<string>; size: number };
   private speculative?: { text: string; queue: AsyncQueue<string>; abort: AbortController };
   private speculationTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * 未唤醒旁听：待机（以及 WAKE_REQUIRED 下回答中）有人开口但端侧唤醒没命中时，
+   * 单独开一条识别流听这句话，说完只写日志“听成了什么”，不触发任何对话。
+   */
+  private probe?: {
+    stream?: ASRStream;
+    pending: Buffer[];
+    abort: AbortController;
+    committed: string;
+    partial: string;
+    state: AssistantState;
+    done?: ReturnType<typeof setTimeout>;
+    limit: ReturnType<typeof setTimeout>;
+  };
   constructor(
     private p: Providers,
     private emit: (e: ServerEvent) => void,
     private opts: {
+      /** 唤醒词，可用逗号分隔多个（如“你好小圆,你好小月”）。 */
       wakeWord: string;
+      /** 唤醒词常被识别成的近音写法（如“你好小严”），复核时也算唤醒。 */
+      wakeAliases?: string[];
       /** 只说唤醒词时播报的短应答（随机选一条）；为空时只播提示音。 */
       wakeAck?: string[];
       /** 回答过程中再次唤醒时的短应答；为空时沿用 wakeAck。 */
@@ -114,9 +132,15 @@ export class Conversation {
       external?: boolean;
       /** 整句声纹低于该分数且时长足够时才判为他人；默认 0.35。 */
       speakerReject?: number;
+      /** 没唤醒时也识别开口的内容并写日志（排查唤醒词没喊醒 / 听错），不影响对话；默认关闭。 */
+      missLog?: boolean;
     },
     private audio?: AudioOutput,
-  ) {}
+  ) {
+    this.wakeWords = wakeList([...wakeList(opts.wakeWord), ...wakeList(opts.wakeAliases)]);
+  }
+  /** 复核时认可的全部写法：唤醒词（可多个）+ 近音写法（WAKE_WORD_ALIASES）。 */
+  private wakeWords: string[];
   attachAudio(audio: AudioOutput) {
     this.audio = audio;
     // 语音一接通就预合成应答，第一次唤醒也不用等 TTS。
@@ -197,6 +221,8 @@ export class Conversation {
     this.audio?.clear();
   }
   private setState(state: AssistantState) {
+    // 状态变化（唤醒、开始回答、回答结束）时旁听作废：这句话已经有了去处。
+    if (this.probe && state !== this.probe.state) this.closeProbe();
     this.state = state;
     this.emit({ type: 'state', state, followupUntil: this.followupUntil });
   }
@@ -262,6 +288,10 @@ export class Conversation {
   }
   ingest(pcm: Buffer) {
     this.ring.push(pcm);
+    if (this.probe) {
+      if (this.probe.stream) this.probe.stream.write(pcm);
+      else if (this.probe.pending.length < 150) this.probe.pending.push(Buffer.from(pcm));
+    }
     if (this.asr) this.asr.write(pcm);
     else if (this.asrReady && this.pendingAudio.length < 150)
       this.pendingAudio.push(Buffer.from(pcm));
@@ -355,6 +385,7 @@ export class Conversation {
     if (reason === 'wake') this.acknowledge(this.acks(true));
   }
   private async wake(source: 'button' | 'kws') {
+    this.closeProbe();
     if (source === 'kws' && this.state === 'LISTENING' && (this.asr || this.asrReady)) {
       // 这条识别流上已确认过唤醒（识别结果先于本地唤醒到达），不重复复核、不重复应答。
       // 浏览器命中本地唤醒时已先显示“疑似唤醒”，重发当前状态让界面恢复。
@@ -362,7 +393,7 @@ export class Conversation {
       // 刚被免唤醒打断停掉回答：唤醒词就在这条识别流里，直接沿用它确认，不重开连接、不丢句首。
       if (this.rewakeOpen()) {
         this.kwsEpoch = this.recognizerEpoch;
-        if (hasWake(this.lastRaw, this.opts.wakeWord, true)) this.confirmWake(this.lastRaw, true);
+        if (hasWake(this.lastRaw, this.wakeWords, true)) this.confirmWake(this.lastRaw, true);
         else this.setState(this.state);
         return;
       }
@@ -517,19 +548,18 @@ export class Conversation {
     this.lastRaw = raw;
     const speakingNow = this.state === 'SPEAKING' || this.state === 'THINKING';
     if (this.candidate) {
-      if (!hasWake(raw, this.opts.wakeWord, true)) {
+      if (!hasWake(raw, this.wakeWords, true)) {
         this.lastVerifyText = raw;
         return;
       }
       // 播报内容本身含唤醒词时，残余回声不能算唤醒。
-      if (speakingNow && hasWake(this.answer, this.opts.wakeWord) && isEcho(raw, this.answer))
-        return;
+      if (speakingNow && hasWake(this.answer, this.wakeWords) && isEcho(raw, this.answer)) return;
       this.confirmWake(raw, speakingNow || mode === 'verify-speaking' || mode === 'barge');
     } else if (this.barge) {
       // 播报时过滤播报内容的回声；思考时还没出声，只过滤唤醒应答“我在”的回声。
       if (isEcho(raw, this.state === 'SPEAKING' ? this.answer : '')) return;
       if (this.ackEcho && isEcho(raw, this.ackEcho)) return;
-      if (hasWake(raw, this.opts.wakeWord)) this.confirmWake(raw, true);
+      if (hasWake(raw, this.wakeWords)) this.confirmWake(raw, true);
       else if (isBackchannel(raw)) {
         if (final) this.finishBarge();
         return;
@@ -551,12 +581,12 @@ export class Conversation {
       this.state === 'LISTENING' &&
       this.wakeEpoch !== this.recognizerEpoch &&
       this.rewakeOpen() &&
-      hasWake(raw, this.opts.wakeWord, this.kwsEpoch === this.recognizerEpoch)
+      hasWake(raw, this.wakeWords, this.kwsEpoch === this.recognizerEpoch)
     )
       // 打断时先听到“你好…”就停了回答，随后才认出完整唤醒词：同样按再次唤醒处理。
       this.confirmWake(raw, true);
     else if (mode !== 'query' && this.state !== 'LISTENING') return;
-    let clean = stripWake(raw, this.opts.wakeWord);
+    let clean = stripWake(raw, this.wakeWords);
     if (this.ackEcho) {
       // 应答“我在”的残余回声被识别进来时去掉，不当成用户的话。
       const echo = this.ackEcho.replace(/[，。,.!！?？\s]/g, '');
@@ -801,6 +831,7 @@ export class Conversation {
       // 用户一开口就预热识别连接；唤醒词说完时握手已完成。
       if (!this.asr && !this.asrReady) this.p.asr.warm?.();
     }
+    this.probeVad(speaking);
     if (speaking) {
       clearTimeout(this.endpoint);
       clearTimeout(this.speculationTimer);
@@ -836,6 +867,98 @@ export class Conversation {
       void this.listen('query', this.preRoll(), 3000).catch((e) => this.fail(e));
     }
   }
+  /** 未唤醒旁听：开口时开流（续说沿用同一条），说完 1.5s 内等最终结果再写日志。 */
+  private probeVad(speaking: boolean) {
+    const probe = this.probe;
+    if (probe) {
+      clearTimeout(probe.done);
+      if (!speaking) {
+        if (probe.stream?.batch) probe.stream.finish();
+        probe.done = setTimeout(() => this.finishProbe(probe), 1500);
+      }
+      return;
+    }
+    if (!speaking || !this.opts.missLog || this.p.demo || this.disposed) return;
+    const idle =
+      this.state === 'IDLE' && Date.now() >= this.followupUntil && !this.followupListening;
+    const answering =
+      !!this.opts.wakeRequired &&
+      (this.state === 'SPEAKING' || this.state === 'THINKING') &&
+      !this.barge &&
+      !this.candidate;
+    if (!idle && !answering) return;
+    if (this.asr || this.asrReady) return;
+    const abort = new AbortController();
+    const next: NonNullable<Conversation['probe']> = {
+      pending: [],
+      abort,
+      committed: '',
+      partial: '',
+      state: this.state,
+      // 一直有人声（电视、旁人聊天）也最多旁听 15s。
+      limit: setTimeout(() => this.probe === next && this.closeProbe(true), 15000),
+    };
+    this.probe = next;
+    const initial = this.ring.snapshot();
+    const bytes = Math.floor(this.preRoll() * 16) * 2;
+    void this.p.asr
+      .open(
+        (result) => {
+          if (this.probe !== next) return;
+          if (result.final) {
+            next.committed += result.text;
+            next.partial = '';
+          } else next.partial = result.text;
+        },
+        () => {
+          if (this.probe === next) this.closeProbe();
+        },
+        abort.signal,
+      )
+      .then((stream) => {
+        if (this.probe !== next || abort.signal.aborted) return stream.close();
+        next.stream = stream;
+        stream.write(initial.subarray(Math.max(0, initial.length - bytes)));
+        for (const pcm of next.pending) stream.write(pcm);
+        next.pending = [];
+        // 停顿可能早于识别连接就绪；HTTP ASR 仍需提交这一段音频。
+        if (stream.batch && !this.userSpeaking) stream.finish();
+      })
+      .catch(() => {
+        if (this.probe === next) this.closeProbe();
+      });
+  }
+  private finishProbe(probe: NonNullable<Conversation['probe']>) {
+    if (this.probe !== probe) return;
+    // HTTP 识别在提交后才返回文字，不能按流式 ASR 的 1.5s 等待提前取消。
+    // 仍由 probe.limit 保留原来的 15s 总时限。
+    if (probe.stream?.batch && probe.stream.pending) {
+      probe.done = setTimeout(() => this.finishProbe(probe), 100);
+      return;
+    }
+    this.closeProbe(true);
+  }
+  private closeProbe(log = false) {
+    const probe = this.probe;
+    if (!probe) return;
+    this.probe = undefined;
+    clearTimeout(probe.done);
+    clearTimeout(probe.limit);
+    probe.abort.abort();
+    probe.stream?.close();
+    const text = (probe.committed + probe.partial).trim();
+    if (!log || !text) return;
+    const answering = probe.state === 'SPEAKING' || probe.state === 'THINKING';
+    // 回答中旁听到的多半是播报回声，回声不记。
+    if (answering && isEcho(text, this.answer)) return;
+    const where = answering ? '回答中' : '待机时';
+    const hint = hasWake(text, this.wakeWords)
+      ? '，识别结果含唤醒词，端侧唤醒没命中'
+      : hasWake(text, this.wakeWords, true)
+        ? '，接近唤醒词（差一个音节），端侧唤醒没命中'
+        : '';
+    console.info(`[wake] ${where}未唤醒，听到：“${text}”${hint}`);
+  }
   private logRejected() {
     console.info(
       `[wake] 本地唤醒命中但复核未通过，识别结果：${this.lastVerifyText ? `“${this.lastVerifyText}”` : '（无）'}`,
@@ -852,7 +975,7 @@ export class Conversation {
     }
     if (this.candidate) this.logRejected();
     this.closeRecognizer();
-    // timeout 此时可能是宿主问答的 120 秒兜底，只有唤醒复核才需要清掉。
+    // timeout 此时可能是宿主问答的 10 分钟兜底，只有唤醒复核才需要清掉。
     if (this.candidate) clearTimeout(this.timeout);
     this.barge = false;
     this.candidate = false;
@@ -896,7 +1019,10 @@ export class Conversation {
     if (host) {
       this.hostAnswer = host;
       // 宿主失联/未完成时不能让会话永久停在 THINKING。
-      this.timeout = setTimeout(() => this.fail(new Error('业务回答超时，请重新提问。')), 120000);
+      this.timeout = setTimeout(
+        () => this.fail(new Error('业务回答超时，请重新提问。')),
+        10 * 60 * 1000,
+      );
       this.emit({ type: 'question', turnId, text });
     }
     const start = performance.now();
@@ -1071,6 +1197,7 @@ export class Conversation {
   }
   close() {
     this.disposed = true;
+    this.closeProbe();
     this.cancel();
     this.ring.clear();
     this.p.asr.close?.();

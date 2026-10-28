@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { config } from './config.js';
-import { kwsTokens } from './audio.js';
+import { kwsTokens, unmatchedPinyin, wakeList } from './audio.js';
 import { Conversation } from './engine.js';
 import { createLLMProvider, createProviders } from './providers/index.js';
 import { createQARouter } from './qa.js';
@@ -49,45 +49,68 @@ type Session = {
   events: Set<WebSocket>;
   agent?: Awaited<ReturnType<typeof joinAgent>>;
   created: number;
+  disconnectedAt?: number;
   voicePending?: Promise<void>;
 };
 const sessions = new Map<string, Session>();
 const publicRoot = path.resolve('web/public');
+const wakeWords = wakeList(config.WAKE_WORD);
+const wakeAliases = wakeList(config.WAKE_WORD_ALIASES).filter((w) => !wakeWords.includes(w));
+/** 界面显示 / 本地唤醒标签用的主唤醒词（WAKE_WORD 的第一个）。 */
+const primaryWake = wakeWords[0] ?? '你好超宝';
 /**
- * 本地唤醒模型要用的唤醒词拼音 token：WAKE_WORD_PINYIN 优先，否则按 WAKE_WORD 自动生成。
+ * 本地唤醒模型要用的唤醒词拼音 token：WAKE_WORD_PINYIN 优先，否则按 WAKE_WORD 自动生成；
+ * WAKE_WORD_ALIASES 的读音总是自动追加。
  * 模型词表里没有的 token 会让唤醒模型初始化失败，这里先按 tokens.txt 过滤并提示。
  */
 let wakeWarned = '';
 function wakeTokens() {
-  const wanted = config.WAKE_WORD_PINYIN.trim()
-    ? config.WAKE_WORD_PINYIN.split('|')
-        .map((s) => s.trim().replace(/\s+/gu, ' '))
-        .filter(Boolean)
-    : kwsTokens(config.WAKE_WORD);
+  const manual = config.WAKE_WORD_PINYIN.split('|')
+    .map((s) => s.trim().replace(/\s+/gu, ' '))
+    .filter(Boolean);
+  const wanted = [
+    ...new Set([...(manual.length ? manual : kwsTokens(wakeWords)), ...kwsTokens(wakeAliases)]),
+  ];
   const file = path.join(publicRoot, 'models/kws/tokens.txt');
-  if (!existsSync(file)) return wanted;
-  const vocab = new Set(
-    readFileSync(file, 'utf8')
-      .split(/\r?\n/u)
-      .map((l) => l.split(' ')[0]),
-  );
-  const valid = wanted.filter((line) => line.split(' ').every((t) => vocab.has(t)));
+  const vocab = existsSync(file)
+    ? new Set(
+        readFileSync(file, 'utf8')
+          .split(/\r?\n/u)
+          .map((l) => l.split(' ')[0]),
+      )
+    : undefined;
+  const valid = vocab
+    ? wanted.filter((line) => line.split(' ').every((t) => vocab.has(t)))
+    : wanted;
   const key = wanted.join('|');
-  if (valid.length < wanted.length && wakeWarned !== key) {
+  if (wakeWarned !== key) {
     wakeWarned = key;
     const bad = wanted.filter((l) => !valid.includes(l));
-    console.warn(
-      `[wake] 唤醒词“${config.WAKE_WORD}”的拼音 ${bad.map((l) => `“${l}”`).join('、')} 含本地唤醒模型不认识的 token，已忽略；${config.WAKE_WORD_PINYIN.trim() ? '请检查' : '可用'} WAKE_WORD_PINYIN 手动指定。`,
-    );
+    if (bad.length)
+      console.warn(
+        `[wake] 唤醒词“${config.WAKE_WORD}”的拼音 ${bad.map((l) => `“${l}”`).join('、')} 含本地唤醒模型不认识的 token，已忽略；${manual.length ? '请检查' : '可用'} WAKE_WORD_PINYIN 手动指定。`,
+      );
+    const orphan = unmatchedPinyin(manual, [...wakeWords, ...wakeAliases]);
+    if (orphan.length)
+      console.warn(
+        `[wake] WAKE_WORD_PINYIN 里的读法 ${orphan.map((l) => `“${l}”`).join('、')} 与 WAKE_WORD / WAKE_WORD_ALIASES 都对不上：本地会触发但服务端复核不认（回答中还会白白打断回答），请把对应汉字写法加进 WAKE_WORD 或 WAKE_WORD_ALIASES。`,
+      );
   }
   return valid;
 }
-app.get('/api/health', (_req, res) => res.json({ ok: true, provider: config.PROVIDER }));
+app.get('/api/health', (_req, res) =>
+  res.json({
+    ok: true,
+    provider: config.PROVIDER,
+    sessions: sessions.size,
+    maxSessions: config.MAX_SESSIONS,
+  }),
+);
 app.get('/api/config', (_req, res) =>
   res.json({
     provider: config.PROVIDER,
     qaProvider: config.PROVIDER === 'demo' ? 'demo' : config.QA_PROVIDER,
-    wakeWord: config.WAKE_WORD,
+    wakeWord: primaryWake,
     wakeAck: config.WAKE_ACK,
     rewakeAck: config.REWAKE_ACK,
     followupMs: config.FOLLOWUP_MS,
@@ -122,8 +145,14 @@ app.get('/api/config', (_req, res) =>
   }),
 );
 app.post('/api/sessions', (req, res) => {
-  if (sessions.size >= 8) {
-    res.status(429).json({ error: '会话数已满，请先断开已有连接。' });
+  reapDisconnectedSessions();
+  if (sessions.size >= config.MAX_SESSIONS) {
+    res.setHeader('Retry-After', '15');
+    res
+      .status(429)
+      .json({
+        error: `语音会话已达上限（${config.MAX_SESSIONS}），请关闭其他语音页面或稍后重试。`,
+      });
     return;
   }
   const id = randomUUID();
@@ -144,6 +173,7 @@ app.post('/api/sessions', (req, res) => {
     },
     {
       wakeWord: config.WAKE_WORD,
+      wakeAliases,
       wakeAck: config.WAKE_ACK.split(/[,，]/)
         .map((s) => s.trim())
         .filter(Boolean),
@@ -152,6 +182,7 @@ app.post('/api/sessions', (req, res) => {
         .filter(Boolean),
       followupMs: config.FOLLOWUP_MS,
       wakeRequired: config.WAKE_REQUIRED === 'true',
+      missLog: config.WAKE_MISS_LOG === 'true',
       incompleteMs: config.INCOMPLETE_PAUSE_MS,
       speakerReject: Math.max(0, config.SPEAKER_THRESHOLD - 0.15),
       semantic,
@@ -211,6 +242,22 @@ app.delete('/api/sessions/:id', async (req, res) => {
   res.sendStatus(204);
 });
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8192 });
+// 浏览器自动响应协议层 ping，失联网页不能永久占用会话名额。
+const awaitingPong = new WeakSet<WebSocket>();
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (awaitingPong.has(ws)) {
+      ws.terminate();
+      continue;
+    }
+    if (ws.readyState === WebSocket.OPEN) {
+      awaitingPong.add(ws);
+      ws.ping();
+    }
+  }
+}, 30000);
+heartbeat.unref();
+wss.on('close', () => clearInterval(heartbeat));
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const id = url.searchParams.get('session') ?? '';
@@ -221,6 +268,8 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => {
     const session = sessions.get(id)!;
     session.events.add(ws);
+    session.disconnectedAt = undefined;
+    ws.on('pong', () => awaitingPong.delete(ws));
     ws.send(JSON.stringify({ type: 'state', state: session.engine.state }));
     let count = 0,
       windowStart = Date.now();
@@ -243,8 +292,11 @@ server.on('upgrade', (req, socket, head) => {
     });
     ws.on('close', () => {
       session.events.delete(ws);
+      if (session.events.size) return;
+      const disconnectedAt = Date.now();
+      session.disconnectedAt = disconnectedAt;
       setTimeout(() => {
-        if (!session.events.size) void remove(id);
+        if (!session.events.size && session.disconnectedAt === disconnectedAt) void remove(id);
       }, 10000).unref();
     });
   });
@@ -267,10 +319,15 @@ if (existsSync(web)) app.use(express.static(web));
 if (existsSync(web)) app.get('/{*path}', (_req, res) => res.sendFile(path.join(web, 'index.html')));
 // 只回收没有控制连接的会话；常驻使用的助手只要连接还在就不会被定时删除。
 // 有连接的会话在连接关闭 10 秒后由 close 回调回收。
-const cleanup = setInterval(() => {
+function reapDisconnectedSessions() {
   for (const [id, s] of sessions)
-    if (!s.events.size && Date.now() - s.created > 5 * 60 * 1000) void remove(id);
-}, 60000);
+    if (
+      !s.events.size &&
+      Date.now() > (s.disconnectedAt === undefined ? s.created + 60000 : s.disconnectedAt + 10000)
+    )
+      void remove(id);
+}
+const cleanup = setInterval(reapDisconnectedSessions, 15000);
 cleanup.unref();
 server.listen(config.PORT, config.HOST, () => {
   const lan =
@@ -281,7 +338,7 @@ server.listen(config.PORT, config.HOST, () => {
           .map((n) => `http://${n!.address}:${config.PORT}`)
       : [];
   console.log(
-    `超宝服务已启动：http://${config.HOST === '0.0.0.0' ? '127.0.0.1' : config.HOST}:${config.PORT}${lan.length ? `（局域网：${lan.join('、')}）` : ''}，Provider=${config.PROVIDER}，唤醒词=${config.WAKE_WORD}（${wakeTokens().join(' / ') || '本地唤醒不可用'}）`,
+    `超宝服务已启动：http://${config.HOST === '0.0.0.0' ? '127.0.0.1' : config.HOST}:${config.PORT}${lan.length ? `（局域网：${lan.join('、')}）` : ''}，Provider=${config.PROVIDER}，唤醒词=${wakeWords.join(' / ')}${wakeAliases.length ? `（近音：${wakeAliases.join(' / ')}）` : ''}（${wakeTokens().join(' / ') || '本地唤醒不可用'}）`,
   );
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
