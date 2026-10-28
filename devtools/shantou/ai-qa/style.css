@@ -1,0 +1,593 @@
+:root {
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  color: #162944;
+  background: #f6f8fc;
+  font-synthesis: none;
+  --blue: #174f9a;
+  --muted: #687b92;
+  --line: #dfe7f0;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  height: 100dvh;
+  display: flex;
+  overflow: hidden;
+}
+button,
+textarea,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+textarea {
+  font: inherit;
+}
+button,
+a {
+  touch-action: manipulation;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+button:focus-visible,
+a:focus-visible,
+textarea:focus-visible,
+section:focus-visible {
+  outline: 3px solid #75a5e5;
+  outline-offset: 4px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+[hidden] {
+  display: none !important;
+}
+.sidebar {
+  flex: 0 0 240px;
+  background: #edf2f8;
+  border-right: 1px solid var(--line);
+  padding: 34px 22px 24px;
+  display: flex;
+  flex-direction: column;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: fit-content;
+}
+.brand svg {
+  width: 39px;
+  height: 39px;
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2;
+}
+.brand > span {
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: 2px;
+}
+.brand small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 3px;
+  color: var(--muted);
+  margin-top: 5px;
+}
+.new-chat {
+  margin-top: 39px;
+  padding: 13px 10px;
+  color: var(--blue);
+  background: white;
+  border: 1px solid #b9cde5;
+  border-radius: 7px;
+  font-weight: 550;
+  font-size: 14px;
+}
+.new-chat:hover {
+  border-color: var(--blue);
+  background: #f8fbff;
+}
+.new-chat span {
+  margin-right: 5px;
+  font-size: 20px;
+  vertical-align: -1px;
+}
+.topic-heading {
+  color: #7c8ca0;
+  font-size: 12px;
+  margin: 36px 10px 11px;
+}
+.topics {
+  display: grid;
+  gap: 6px;
+}
+.topics button {
+  color: #4c617b;
+  padding: 12px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 14px;
+}
+.topics button span {
+  display: inline-block;
+  width: 29px;
+  color: #8298b4;
+  font-size: 19px;
+  vertical-align: -1px;
+}
+.topics button:hover {
+  background: #e1eaf5;
+  color: var(--blue);
+}
+.sidebar-bottom {
+  margin-top: auto;
+  padding: 20px 10px 0;
+}
+.sidebar-bottom p {
+  color: #8b9bb0;
+  font-size: 12px;
+  line-height: 1.9;
+  margin: 0 0 24px;
+}
+.sidebar-bottom a {
+  font-size: 12px;
+  color: #5e7490;
+}
+.sidebar-bottom a span {
+  margin-left: 4px;
+}
+.workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.topbar {
+  height: 78px;
+  flex-shrink: 0;
+  padding: 0 38px;
+  border-bottom: 1px solid #edf1f6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.topbar > div {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.topbar strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.product-name {
+  font-size: 12px;
+  color: var(--muted);
+}
+.header-divider {
+  height: 14px;
+  width: 1px;
+  background: var(--line);
+}
+.desktop-status {
+  font-size: 12px;
+  color: #7d8da1;
+}
+.mobile-new {
+  display: none;
+}
+.conversation {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 20px 34px 30px;
+}
+.welcome {
+  max-width: 810px;
+  margin: clamp(16px, 8vh, 90px) auto 25px;
+  text-align: center;
+}
+.welcome-avatar {
+  height: 91px;
+  display: flex;
+  justify-content: center;
+}
+.welcome-avatar img {
+  width: 87px;
+  height: 82px;
+  object-fit: contain;
+}
+h1 {
+  font-size: clamp(24px, 2.2vw, 32px);
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  line-height: 1.5;
+  margin: 15px 0 12px;
+}
+.welcome-intro {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.9;
+  margin: 0;
+}
+.suggestions {
+  margin-top: 37px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  text-align: left;
+}
+.suggestions button {
+  position: relative;
+  padding: 20px 18px 34px;
+  border: 1px solid #e1e8f1;
+  background: #f8fafd;
+  border-radius: 8px;
+  text-align: left;
+  min-height: 125px;
+}
+.suggestions button:hover {
+  border-color: #9bb9de;
+  background: #f2f7ff;
+}
+.suggestions button > span {
+  display: block;
+}
+.suggestion-title {
+  font-size: 14px;
+  color: #29496f;
+  font-weight: 550;
+  margin-bottom: 9px;
+}
+.suggestions button > span:nth-child(2) {
+  font-size: 12px;
+  color: #7b8ba0;
+  line-height: 1.7;
+}
+.suggestions .suggestion-icon {
+  position: absolute;
+  right: 16px;
+  bottom: 11px;
+  color: #7896bb;
+  font-size: 16px;
+}
+.messages {
+  max-width: 810px;
+  margin: 0 auto;
+}
+.message {
+  display: flex;
+  gap: 13px;
+  margin: 27px 0;
+  align-items: flex-start;
+}
+.message-icon {
+  width: 33px;
+  height: 33px;
+  flex: 0 0 33px;
+  object-fit: contain;
+}
+.message.user {
+  flex-direction: row-reverse;
+}
+.message.user .message-main {
+  max-width: 85%;
+}
+.message-main {
+  min-width: 0;
+  max-width: calc(100% - 50px);
+}
+.message-name {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 9px;
+  padding-top: 7px;
+}
+.message.user .message-name {
+  text-align: right;
+}
+.message-content {
+  font-size: 15px;
+  line-height: 1.9;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.message.user .message-content {
+  background: #edf4ff;
+  color: #26466f;
+  padding: 11px 17px;
+  border-radius: 8px 0 8px 8px;
+}
+.message.pending .message-content {
+  color: #8a9aaf;
+  font-size: 14px;
+}
+.message-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 27px;
+  margin-top: 8px;
+}
+.message-footer button {
+  font-size: 12px;
+  color: #7890ad;
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+}
+.message-footer button:hover {
+  color: var(--blue);
+}
+.message-status {
+  font-size: 11px;
+  color: #8b99ad;
+}
+.message.failed .message-status {
+  color: #b65c57;
+}
+.composer-area {
+  width: min(100%, 878px);
+  margin: 0 auto;
+  padding: 0 34px max(17px, env(safe-area-inset-bottom));
+  flex-shrink: 0;
+}
+.composer {
+  border: 1px solid #bdcfe3;
+  border-radius: 10px;
+  background: #fff;
+  padding: 16px 18px 11px;
+  box-shadow: 0 4px 22px #17395708;
+}
+.composer:focus-within {
+  border-color: #7199cd;
+  box-shadow: 0 0 0 3px #174f9a08;
+}
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  max-height: 150px;
+  border: 0;
+  resize: none;
+  outline: none !important;
+  font-size: 14px;
+  line-height: 1.8;
+  color: #162944;
+  background: transparent;
+  padding: 0;
+}
+textarea::placeholder {
+  color: #98a5b6;
+}
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+.input-hint,
+#count {
+  color: #8b9bb0;
+  font-size: 11px;
+}
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.composer-actions button {
+  height: 34px;
+  border-radius: 6px;
+  padding: 0 14px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#send {
+  background: var(--blue);
+  color: white;
+  border: 1px solid var(--blue);
+}
+#send span {
+  margin-left: 7px;
+  font-size: 16px;
+}
+#send:hover:enabled {
+  background: #0f4185;
+}
+#stop {
+  background: #f1f5fb;
+  color: #44638b;
+  border: 1px solid #d5e0ed;
+}
+#stop span {
+  font-size: 9px;
+  margin-right: 4px;
+}
+.composer-footnote {
+  text-align: center;
+  color: #a0adbd;
+  font-size: 10px;
+  margin: 12px 0 0;
+}
+.error-banner {
+  padding: 10px 13px;
+  margin-bottom: 10px;
+  border: 1px solid #edd8d2;
+  color: #a65646;
+  background: #fff9f5;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 1100px) {
+  .sidebar {
+    flex-basis: 207px;
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .topbar {
+    padding: 0 25px;
+  }
+  .product-name {
+    display: none;
+  }
+  .header-divider {
+    display: none;
+  }
+  .suggestions {
+    gap: 10px;
+  }
+  .suggestions button {
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+}
+@media (max-width: 760px) {
+  .sidebar {
+    display: none;
+  }
+  .topbar {
+    height: 61px;
+    padding: 0 20px;
+  }
+  .topbar strong {
+    font-size: 15px;
+  }
+  .topbar strong::before {
+    content: '陕投集团 · ';
+  }
+  .desktop-status {
+    display: none;
+  }
+  .mobile-new {
+    display: block;
+    color: var(--blue);
+    font-size: 12px;
+    padding: 7px 10px;
+    background: #f2f6fc;
+    border: 1px solid #e0e8f2;
+    border-radius: 5px;
+  }
+  .conversation {
+    padding: 16px 20px 20px;
+    scrollbar-gutter: auto;
+  }
+  .welcome {
+    margin-top: clamp(16px, 5vh, 45px);
+  }
+  .welcome-avatar {
+    height: 75px;
+  }
+  .welcome-avatar img {
+    height: 72px;
+    width: 77px;
+  }
+  h1 {
+    font-size: 23px;
+    margin-top: 14px;
+    letter-spacing: 0;
+  }
+  .welcome-intro {
+    font-size: 12px;
+  }
+  .suggestions {
+    grid-template-columns: 1fr;
+    margin-top: 25px;
+    gap: 9px;
+  }
+  .suggestions button {
+    min-height: auto;
+    padding: 12px 38px 12px 15px;
+  }
+  .suggestion-title {
+    font-size: 13px;
+    margin-bottom: 5px;
+  }
+  .suggestions button > span:nth-child(2) {
+    font-size: 11px;
+  }
+  .suggestions .suggestion-icon {
+    top: 21px;
+    bottom: auto;
+  }
+  .composer-area {
+    padding-left: 15px;
+    padding-right: 15px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .composer {
+    padding: 12px 13px 10px;
+  }
+  .keyboard-hint {
+    display: none;
+  }
+  textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .composer-actions {
+    gap: 8px;
+  }
+  #count {
+    font-size: 10px;
+  }
+  .composer-actions button {
+    padding: 0 12px;
+  }
+  .composer-footnote {
+    font-size: 9px;
+    margin-top: 9px;
+  }
+  .message-content {
+    font-size: 14px;
+  }
+  .message {
+    gap: 10px;
+    margin: 23px 0;
+  }
+}
+@media (max-width: 360px) {
+  .input-hint {
+    display: none;
+  }
+  .composer-toolbar {
+    justify-content: flex-end;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  .topbar {
+    padding: 0 14px;
+  }
+}

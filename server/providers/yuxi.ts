@@ -14,6 +14,7 @@ export class YuxiLLM implements LLMProvider {
     private base: string,
     private key: string,
     private agent: string,
+    private mode: 'voice' | 'text' = 'voice',
   ) {
     if (!key || !agent) throw new Error('请配置 YUXI_API_KEY 和 YUXI_AGENT_SLUG。');
   }
@@ -43,7 +44,10 @@ export class YuxiLLM implements LLMProvider {
       const thread = await (
         await this.request('/chat/thread', {
           method: 'POST',
-          body: JSON.stringify({ agent_id: this.agent, title: '超宝语音问答' }),
+          body: JSON.stringify({
+            agent_id: this.agent,
+            title: this.mode === 'voice' ? '超宝语音问答' : '陕投集团智能问答',
+          }),
         })
       ).json();
       threadId = thread.id;
@@ -51,9 +55,11 @@ export class YuxiLLM implements LLMProvider {
       requestSignal.throwIfAborted();
       const last = messages.at(-1);
       if (!last || last.role !== 'user') throw new Error('Yuxi 问答缺少用户问题。');
-      const context = messages.slice(0, -1);
+      const context = messages.slice(0, -1).filter((message) => message.role !== 'system');
       const query = [
-        '以下是语音会话的上下文。沿用你的业务知识和工具，回答最后的用户问题。回答会直接朗读，请简洁、口语化，避免 Markdown 和表格。',
+        this.mode === 'voice'
+          ? '以下是语音会话的上下文。沿用你的业务知识和工具，回答最后的用户问题。回答会直接朗读，请简洁、口语化，避免 Markdown 和表格。'
+          : '以下是对话上下文。沿用你的业务身份、知识和工具回答最后的用户问题。用清楚易读的中文段落，必要时分点说明，不输出 Markdown 标记。',
         `会话上下文（JSON）：${JSON.stringify(context)}`,
         `用户当前问题：${last.content}`,
       ].join('\n');

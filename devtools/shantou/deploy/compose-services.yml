@@ -1,0 +1,42 @@
+# 合并到现场 /opt/jiashidun/sigc-exhibition/docker-compose.yml 的 services 下。
+# 依赖该文件已有的 sigc-business 网络；不能作为独立 Compose 文件启动。
+services:
+  livekit:
+    image: jiashidun/sigc-voice-agent:20261021-sdk
+    container_name: sigc-livekit
+    restart: unless-stopped
+    entrypoint: ["/app/bin/livekit-server"]
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - ./voice-agent/shared/livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "192.168.112.23:7881:7881"
+      - "192.168.112.23:7882:7882/udp"
+    networks:
+      - sigc-business
+
+  voice-agent:
+    build:
+      context: ./voice-agent/releases/20261021-151110/app
+    image: jiashidun/sigc-voice-agent:20261021-autolisten
+    container_name: sigc-voice-agent
+    restart: unless-stopped
+    env_file:
+      - ./voice-agent/shared/voice-agent.env
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Shanghai
+    ports:
+      - "30002:30002"
+    depends_on:
+      livekit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:30002/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - sigc-business

@@ -1,6 +1,10 @@
 import type { Message } from '../../shared/protocol.js';
 export type Transcript = { text: string; final: boolean };
 export interface ASRStream {
+  /** 文件识别接口：在端侧 VAD 停顿时 finish 一段，流本身仍可继续收音。 */
+  batch?: boolean;
+  /** 文件请求尚在处理中，不能把网络等待当成“没有识别到语音”。 */
+  readonly pending?: boolean;
   write(pcm: Buffer): void;
   finish(): void;
   close(): void;

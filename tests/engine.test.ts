@@ -3,11 +3,13 @@ import { Conversation } from '../server/engine';
 import type { Providers, Transcript } from '../server/providers/types';
 import type { ServerEvent } from '../shared/protocol';
 import { SemanticPolicy } from '../server/semantic';
+import { ParaformerHTTP } from '../server/providers/paraformer-http';
 const active: Conversation[] = [];
 afterEach(() => {
   active.forEach((c) => c.close());
   active.length = 0;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 function harness(
   llm?: Providers['llm'],
@@ -52,6 +54,60 @@ const flush = async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 describe('真实会话编排', () => {
+  it('HTTP ASR 等待现场请求时不误判唤醒失败，结果返回后沿用当前问答流程', async () => {
+    vi.useFakeTimers();
+    let release!: (response: Response) => void;
+    const request = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    vi.stubGlobal('fetch', request);
+    const { c, events } = harness(
+      undefined,
+      false,
+      { wakeRequired: true },
+      undefined,
+      new ParaformerHTTP('http://asr.test/transcribe'),
+    );
+    c.ingest(Buffer.alloc(3200));
+    c.handle({ type: 'wake', source: 'kws' });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(request).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(c.state).toBe('CANDIDATE');
+    release(Response.json({ text: '你好超宝，请介绍陕投集团。' }));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(events.some((e) => e.type === 'wake-confirmed')).toBe(true);
+    expect(c.history.some((m) => m.role === 'user' && m.content.includes('请介绍陕投集团'))).toBe(
+      true,
+    );
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+  });
+  it('HTTP ASR 用当前端侧 VAD 分段，讲话时不提前提交，停顿后上传', async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async () => Response.json({ text: '请介绍陕投集团。' }));
+    vi.stubGlobal('fetch', request);
+    const { c } = harness(
+      undefined,
+      false,
+      {},
+      undefined,
+      new ParaformerHTTP('http://asr.test/transcribe'),
+    );
+    c.handle({ type: 'vad', speaking: true, target: true });
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(20);
+    c.ingest(Buffer.alloc(3200));
+    expect(request).not.toHaveBeenCalled();
+    c.handle({ type: 'vad', speaking: false, target: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(request).toHaveBeenCalledOnce();
+    expect(c.history.some((m) => m.role === 'user' && m.content.includes('请介绍陕投集团'))).toBe(
+      true,
+    );
+  });
   it('旧追问的 ASR 握手延迟失败不能中断新的回答', async () => {
     let rejectOpen: (error: Error) => void = () => {};
     let releaseAnswer: () => void = () => {};

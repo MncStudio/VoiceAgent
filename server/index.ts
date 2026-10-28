@@ -8,7 +8,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { config } from './config.js';
 import { kwsTokens } from './audio.js';
 import { Conversation } from './engine.js';
-import { createProviders } from './providers/index.js';
+import { createLLMProvider, createProviders } from './providers/index.js';
+import { createQARouter } from './qa.js';
 import { clientEventSchema, type ServerEvent } from '../shared/protocol.js';
 import { joinAgent, token } from './livekit.js';
 import { SemanticPolicy } from './semantic.js';
@@ -16,7 +17,6 @@ import { OpenAILLM } from './providers/llm.js';
 const app = express();
 const server = createServer(app);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '8kb' }));
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   // 不限制网页来源：任何页面（含局域网 IP、其他系统）都可跨域使用 SDK；
@@ -36,6 +36,13 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   next();
 });
+// 文字页的多轮上下文独立解析；其余接口保持原来的 8kb 上限。
+app.use(
+  '/api/qa',
+  express.json({ limit: '64kb' }),
+  createQARouter(() => createLLMProvider(config, 'text')),
+);
+app.use(express.json({ limit: '8kb' }));
 type Session = {
   id: string;
   engine: Conversation;
@@ -85,7 +92,12 @@ app.get('/api/config', (_req, res) =>
     rewakeAck: config.REWAKE_ACK,
     followupMs: config.FOLLOWUP_MS,
     wakeRequired: config.WAKE_REQUIRED === 'true',
-    llmModel: config.QA_PROVIDER === 'yuxi' ? `yuxi / ${config.YUXI_AGENT_SLUG}` : config.LLM_MODEL,
+    llmModel:
+      config.QA_PROVIDER === 'yuxi'
+        ? config.YUXI_CHAT_URL
+          ? 'yuxi / OpenAPI chat'
+          : `yuxi / ${config.YUXI_AGENT_SLUG}`
+        : config.LLM_MODEL,
     asrModel: config.ASR_MODEL,
     ttsModel: config.TTS_MODEL,
     turnModel: config.TURN_MODEL,
@@ -245,6 +257,9 @@ app.use('/sdk', (_req, res) =>
   res.status(404).json({ error: 'SDK 资源不存在，请在超宝服务目录运行 npm run build:sdk。' }),
 );
 const web = path.resolve('dist/web');
+// 汕头独立头像页，使用当前 SDK；缺失文件不能回退成主界面。
+app.use('/shantou', express.static(path.resolve('devtools/shantou')));
+app.use('/shantou', (_req, res) => res.sendStatus(404));
 // 开发模式（未构建前端）下同样提供端侧模型、Worker 与 AudioWorklet，SDK 接入方可直接连 3001。
 // public 是 SDK 配套资源的源文件，优先于旧 dist/web 中的副本，避免反代前缀等修复被旧构建覆盖。
 app.use(express.static(publicRoot));

@@ -112,6 +112,8 @@ YUXI_AGENT_SLUG=wms
 
 Yuxi 模式关闭投机问答，避免在用户尚未说完时触发业务工具；`TURN_MODEL` 的语义断句仍走原有 OpenAI 兼容模型配置。单次业务问答最多等待 120 秒。
 
+使用 Yuxi 公开 OpenAPI `/chat` 接口时，设置 `QA_PROVIDER=yuxi`，并将完整接口地址填入 `YUXI_CHAT_URL`，鉴权仍用 `YUXI_API_KEY`，用户标识用 `YUXI_USER_ID`。服务会以 `stream: true` 请求正文增量，携带本地对话上下文。`YUXI_CHAT_URL` 留空时沿用上面的 `agent/runs` 流程。汕头服务器的 ASR/TTS、HTTPS 和 LiveKit 配置见 [汕头部署说明](devtools/shantou/README.md)。
+
 生产构建：
 
 ```powershell

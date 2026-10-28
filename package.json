@@ -20,7 +20,10 @@
     "setup:livekit": "node scripts/setup-livekit.mjs",
     "livekit": "node scripts/run-livekit.mjs",
     "doctor": "tsx scripts/doctor.ts",
-    "build:sdk": "vite build --config vite.sdk.config.ts && node -e \"require('node:fs').copyFileSync('sdk/chaobao-sdk.d.ts','dist/sdk/chaobao-sdk.d.ts')\""
+    "build:sdk": "vite build --config vite.sdk.config.ts && node -e \"require('node:fs').copyFileSync('sdk/chaobao-sdk.d.ts','dist/sdk/chaobao-sdk.d.ts')\"",
+    "desktop:install": "npm --prefix desktop/shantou-pet ci",
+    "desktop:dev": "npm --prefix desktop/shantou-pet start",
+    "desktop:build:win": "npm --prefix desktop/shantou-pet run build:win"
   },
   "dependencies": {
     "@livekit/rtc-node": "^0.13.0",

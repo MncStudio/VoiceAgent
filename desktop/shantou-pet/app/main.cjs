@@ -1,0 +1,357 @@
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  Tray,
+  nativeImage,
+  screen,
+  session,
+  dialog,
+  shell,
+} = require('electron');
+const path = require('node:path');
+const { readSettings, editSettings, writeSettings, clampPosition } = require('./config.cjs');
+const { startLocalServer } = require('./local-server.cjs');
+
+if (!app.isPackaged && process.env.SHANTOU_PET_DATA_DIR)
+  app.setPath('userData', path.resolve(process.env.SHANTOU_PET_DATA_DIR));
+const single = app.requestSingleInstanceLock();
+if (!single) app.quit();
+let pet, preferences, tray, bridge, settings, settingsFile, saveTimer, drag, permissionPrompt;
+let quitting = false,
+  voice = false,
+  microphoneAllowed = false;
+const size = () => ({
+  width: Math.round(260 * settings.scale),
+  height: Math.round(300 * settings.scale),
+});
+const persist = () => writeSettings(settingsFile, settings);
+function isLocal(event, target) {
+  try {
+    return (
+      event.sender === target?.webContents &&
+      new URL(event.senderFrame.url).origin === bridge.origin
+    );
+  } catch {
+    return false;
+  }
+}
+function trusted(event) {
+  return isLocal(event, pet) || isLocal(event, preferences);
+}
+function publicSettings() {
+  const { serverUrl, alwaysOnTop, launchAtLogin, autoListen, scale } = settings;
+  return {
+    serverUrl,
+    alwaysOnTop,
+    launchAtLogin,
+    autoListen,
+    scale,
+    microphoneGranted: microphoneAllowed,
+  };
+}
+function position() {
+  const rect = settings.position
+    ? { ...settings.position, ...size() }
+    : screen.getPrimaryDisplay().workArea;
+  return clampPosition(settings.position, size(), screen.getDisplayMatching(rect).workArea);
+}
+function showPet() {
+  if (!pet || pet.isDestroyed()) return;
+  const at = position();
+  pet.setPosition(at.x, at.y);
+  pet.show();
+}
+function voiceCommand(command) {
+  pet?.webContents.send('pet:voice-command', command);
+}
+function menu() {
+  return Menu.buildFromTemplate([
+    { label: '显示数字人', click: showPet },
+    { label: '隐藏数字人', click: () => pet?.hide() },
+    { type: 'separator' },
+    {
+      label: voice ? '关闭麦克风' : '开启麦克风',
+      click: () => {
+        showPet();
+        voiceCommand(voice ? 'disable' : 'enable');
+      },
+    },
+    { label: '停止当前回答', click: () => pet?.webContents.send('pet:voice-command', 'stop') },
+    {
+      label: '始终置顶',
+      type: 'checkbox',
+      checked: settings.alwaysOnTop,
+      click: (item) => {
+        settings.alwaysOnTop = item.checked;
+        pet?.setAlwaysOnTop(item.checked);
+        persist();
+        updateTray();
+      },
+    },
+    { label: '服务设置…', click: openPreferences },
+    {
+      label: '重新连接',
+      click: () => {
+        voice = false;
+        updateTray();
+        pet?.reload();
+      },
+    },
+    { label: '打开文字问答', click: () => shell.openExternal(`${settings.serverUrl}/ai-qa/`) },
+    { type: 'separator' },
+    { label: '退出陕投数字人', click: () => app.quit() },
+  ]);
+}
+function updateTray() {
+  if (!tray) return;
+  tray.setToolTip(voice ? '陕投数字人 · 麦克风已开启' : '陕投数字人 · 麦克风未开启');
+  tray.setContextMenu(menu());
+}
+function secureWindow(win) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== bridge.origin) event.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+}
+function webPreferences() {
+  return {
+    preload: path.join(__dirname, 'preload.cjs'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webSecurity: true,
+    backgroundThrottling: false,
+    autoplayPolicy: 'no-user-gesture-required',
+    partition: 'persist:shantou-pet',
+  };
+}
+function openPreferences() {
+  if (preferences && !preferences.isDestroyed()) {
+    preferences.show();
+    preferences.focus();
+    return;
+  }
+  preferences = new BrowserWindow({
+    width: 540,
+    height: 610,
+    resizable: false,
+    title: '陕投数字人 · 设置',
+    autoHideMenuBar: true,
+    show: false,
+    backgroundColor: '#f7f9fc',
+    webPreferences: webPreferences(),
+  });
+  secureWindow(preferences);
+  preferences.once('ready-to-show', () => {
+    preferences.show();
+    preferences.focus();
+  });
+  preferences.on('closed', () => {
+    preferences = undefined;
+  });
+  void preferences.loadURL(`${bridge.origin}/desktop/settings.html`);
+}
+
+if (single)
+  app
+    .whenReady()
+    .then(async () => {
+      app.setAppUserModelId('cn.mnc.shantou.pet');
+      settingsFile = path.join(app.getPath('userData'), 'settings.json');
+      settings = readSettings(settingsFile);
+      microphoneAllowed = settings.microphoneGranted;
+      bridge = await startLocalServer(() => settings);
+      const at = position();
+      pet = new BrowserWindow({
+        ...size(),
+        ...at,
+        frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        hasShadow: false,
+        resizable: false,
+        skipTaskbar: true,
+        maximizable: false,
+        fullscreenable: false,
+        alwaysOnTop: settings.alwaysOnTop,
+        show: false,
+        title: '陕投数字人',
+        webPreferences: webPreferences(),
+      });
+      secureWindow(pet);
+      pet.setIgnoreMouseEvents(true, { forward: true });
+      pet.once('ready-to-show', () => pet.showInactive());
+      pet.on('move', () => {
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          if (!pet.isDestroyed()) {
+            const [x, y] = pet.getPosition();
+            settings.position = { x, y };
+            persist();
+          }
+        }, 250);
+      });
+      pet.on('close', (event) => {
+        if (!quitting) {
+          event.preventDefault();
+          pet.hide();
+        }
+      });
+      screen.on('display-removed', () => showPet());
+      const ses = session.fromPartition('persist:shantou-pet');
+      ses.setPermissionCheckHandler(
+        (contents, permission, _origin, details) =>
+          contents === pet.webContents &&
+          permission === 'media' &&
+          microphoneAllowed &&
+          details.mediaType === 'audio',
+      );
+      ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+        if (
+          contents !== pet.webContents ||
+          permission !== 'media' ||
+          !details.mediaTypes?.length ||
+          details.mediaTypes.some((type) => type !== 'audio')
+        ) {
+          callback(false);
+          return;
+        }
+        if (microphoneAllowed) {
+          callback(true);
+          return;
+        }
+        if (!permissionPrompt)
+          permissionPrompt = dialog
+            .showMessageBox(pet, {
+              type: 'question',
+              title: '麦克风授权',
+              message: '允许陕投数字人使用麦克风吗？',
+              detail: '用于监听唤醒词并向你配置的语音服务器发送语音。可在设置或托盘中关闭。',
+              buttons: ['允许', '暂不允许'],
+              defaultId: 1,
+              cancelId: 1,
+              checkboxLabel: '记住本次授权',
+              checkboxChecked: true,
+            })
+            .then((result) => {
+              microphoneAllowed = result.response === 0;
+              if (microphoneAllowed && result.checkboxChecked) {
+                settings.microphoneGranted = true;
+                persist();
+              }
+              return microphoneAllowed;
+            })
+            .finally(() => {
+              permissionPrompt = undefined;
+            });
+        void permissionPrompt.then(callback).catch(() => callback(false));
+      });
+      ipcMain.handle('pet:get-settings', (event) => {
+        if (!trusted(event)) throw new Error('无效来源');
+        return publicSettings();
+      });
+      ipcMain.handle('pet:save-settings', (event, value) => {
+        if (!isLocal(event, preferences)) return { ok: false, error: '无效来源' };
+        try {
+          const next = editSettings(value),
+            previous = settings;
+          if (next.launchAtLogin && process.env.PORTABLE_EXECUTABLE_FILE)
+            return { ok: false, error: '便携版不支持开机启动，请使用安装版。' };
+          settings = { ...settings, ...next };
+          if (process.platform === 'win32' && app.isPackaged)
+            app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin });
+          persist();
+          pet.setAlwaysOnTop(settings.alwaysOnTop);
+          pet.setSize(size().width, size().height);
+          showPet();
+          if (
+            previous.serverUrl !== settings.serverUrl ||
+            previous.scale !== settings.scale ||
+            previous.autoListen !== settings.autoListen
+          ) {
+            voice = false;
+            pet.reload();
+          }
+          updateTray();
+          return { ok: true, settings: publicSettings() };
+        } catch (error) {
+          return { ok: false, error: error.message || '保存失败' };
+        }
+      });
+      ipcMain.handle('pet:revoke-microphone', (event) => {
+        if (!isLocal(event, preferences)) return false;
+        voiceCommand('disable');
+        microphoneAllowed = false;
+        settings.microphoneGranted = false;
+        persist();
+        return true;
+      });
+      ipcMain.on('pet:open-settings', (event) => {
+        if (isLocal(event, pet)) openPreferences();
+      });
+      ipcMain.on('pet:menu', (event) => {
+        if (isLocal(event, pet)) menu().popup({ window: pet });
+      });
+      ipcMain.on('pet:voice-changed', (event, enabled) => {
+        if (isLocal(event, pet)) {
+          voice = enabled === true;
+          updateTray();
+        }
+      });
+      ipcMain.on('pet:passthrough', (event, value) => {
+        if (isLocal(event, pet) && !drag)
+          pet.setIgnoreMouseEvents(value === true, { forward: true });
+      });
+      ipcMain.on('pet:begin-drag', (event) => {
+        if (!isLocal(event, pet)) return;
+        drag = { pointer: screen.getCursorScreenPoint(), bounds: pet.getBounds() };
+        pet.setIgnoreMouseEvents(false);
+      });
+      ipcMain.on('pet:move', (event) => {
+        if (!isLocal(event, pet) || !drag) return;
+        const pointer = screen.getCursorScreenPoint();
+        pet.setPosition(
+          drag.bounds.x + pointer.x - drag.pointer.x,
+          drag.bounds.y + pointer.y - drag.pointer.y,
+        );
+      });
+      ipcMain.on('pet:end-drag', (event) => {
+        if (isLocal(event, pet)) {
+          drag = undefined;
+          const [x, y] = pet.getPosition();
+          settings.position = { x, y };
+          showPet();
+        }
+      });
+      const image = nativeImage
+        .createFromPath(path.join(__dirname, 'assets/tray.png'))
+        .resize({ width: 22, height: 22 });
+      tray = new Tray(image);
+      updateTray();
+      tray.on('double-click', showPet);
+      tray.on('click', showPet);
+      await pet.loadURL(`${bridge.origin}/pet/index.html`);
+      app.on('second-instance', showPet);
+      app.on('activate', showPet);
+    })
+    .catch((error) => {
+      dialog.showErrorBox('陕投数字人启动失败', error.message);
+      app.quit();
+    });
+
+app.on('window-all-closed', () => {});
+app.on('before-quit', () => {
+  quitting = true;
+  clearTimeout(saveTimer);
+  if (pet && !pet.isDestroyed() && settingsFile) {
+    const [x, y] = pet.getPosition();
+    settings.position = { x, y };
+    persist();
+  }
+  bridge?.server.closeAllConnections();
+  bridge?.server.close();
+  tray?.destroy();
+});

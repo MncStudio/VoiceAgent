@@ -1,0 +1,6 @@
+FROM node:24-slim
+WORKDIR /app
+COPY . /app
+ENV NODE_ENV=production TZ=Asia/Shanghai
+EXPOSE 30002
+CMD ["node", "dist/server/index.js"]

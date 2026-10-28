@@ -1,4 +1,6 @@
 import WebSocket from 'ws';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import type { ASRProvider, ASRStream, TTSProvider, Transcript } from './types.js';
 export class FunASR implements ASRProvider {
   constructor(
@@ -69,11 +71,21 @@ export class CosyVoiceLocal implements TTSProvider {
   constructor(
     private url: string,
     private voice: string,
+    private promptWav = '',
+    private promptText = '',
   ) {}
   async *synth(text: string, signal: AbortSignal) {
     const form = new FormData();
     form.set('tts_text', text);
-    form.set('spk_id', this.voice);
+    if (new URL(this.url).pathname.endsWith('/inference_zero_shot')) {
+      if (!this.promptWav || !this.promptText)
+        throw new Error(
+          'CosyVoice zero_shot 需要 LOCAL_TTS_PROMPT_WAV 和 LOCAL_TTS_PROMPT_TEXT；使用预置音色请配置 inference_sft。',
+        );
+      const audio = await readFile(this.promptWav, { signal });
+      form.set('prompt_wav', new Blob([audio]), basename(this.promptWav));
+      form.set('prompt_text', this.promptText);
+    } else form.set('spk_id', this.voice);
     const response = await fetch(this.url, {
       method: 'POST',
       body: form,

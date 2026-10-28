@@ -26,6 +26,37 @@ afterAll(async () => {
   child?.kill();
 });
 describe('本地 API 边界', () => {
+  it('汕头页和原头像资源可直接访问，缺失文件不回退成主界面', async () => {
+    for (const file of [
+      'ai-avatar/',
+      'ai-avatar/avatar.js',
+      'ai-avatar/ai-avatar.svg',
+      'ai-avatar/base.svg',
+      'storage_ai.wav',
+      'ai-qa/',
+      'ai-qa/chat.js',
+      'ai-qa/style.css',
+    ]) {
+      const response = await fetch(`${base}/shantou/${file}`);
+      expect(response.status).toBe(200);
+      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    }
+    expect((await fetch(`${base}/shantou/ai-avatar/voice-agent.js`)).status).toBe(404);
+    expect((await fetch(`${base}/shantou/.env`)).status).toBe(404);
+    expect((await fetch(`${base}/shantou/missing.js`)).status).toBe(404);
+  });
+  it('文字专用接口无需语音会话即可回答', async () => {
+    const response = await fetch(`${base}/api/qa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: '你好' }] }),
+    });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain('event: done');
+    expect(text).toContain('本地演示');
+    expect(text).not.toContain('语音尚未连接');
+  });
   it('SDK 使用当前唤醒 Worker，避免 dist/web 的旧副本覆盖反向代理路径修复', async () => {
     const r = await fetch(`${base}/kws-worker.js`, { headers: { Origin: base } });
     expect(r.status).toBe(200);
@@ -35,7 +66,9 @@ describe('本地 API 边界', () => {
   it('公共配置没有服务端密钥', async () => {
     const r = await fetch(`${base}/api/config`);
     const body = await r.text();
-    expect(body).not.toMatch(/DASHSCOPE_API_KEY|LIVEKIT_API_SECRET|YUXI_API_KEY|yxkey_|sk-ws-/);
+    expect(body).not.toMatch(
+      /DASHSCOPE_API_KEY|LIVEKIT_API_SECRET|YUXI_API_KEY|yxkey_|yxpub_|sk-ws-/,
+    );
     expect(JSON.parse(body)).toMatchObject({ provider: 'demo', wakeWord: '你好超宝' });
   });
   it('不限制网页来源：局域网 IP 等任意来源都能创建会话', async () => {

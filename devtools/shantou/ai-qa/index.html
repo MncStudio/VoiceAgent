@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>陕投集团智能问答助手</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="chat.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar" aria-label="问答导航">
+      <a class="brand" href="./" aria-label="陕投集团智能问答首页">
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <path d="M18 3 33 12v17H3V12L18 3Z" />
+          <path d="m11 24 7-13 7 13M14 20h8" />
+        </svg>
+        <span>陕投集团<small>智能问答助手</small></span>
+      </a>
+      <button class="new-chat" type="button" data-new-chat>
+        <span aria-hidden="true">＋</span> 新建对话
+      </button>
+      <div class="topic-heading">你可以了解</div>
+      <nav class="topics" aria-label="常见主题">
+        <button type="button" data-question="请介绍陕投集团的基本情况和主要业务。">
+          <span aria-hidden="true">▤</span> 集团概况
+        </button>
+        <button type="button" data-question="陕投集团的企业文化和核心价值观是什么？">
+          <span aria-hidden="true">◇</span> 企业文化
+        </button>
+        <button type="button" data-question="请介绍陕投集团的组织架构。">
+          <span aria-hidden="true">▦</span> 组织架构
+        </button>
+        <button type="button" data-question="陕投集团在人才培养方面有哪些举措？">
+          <span aria-hidden="true">◎</span> 人才发展
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <p>从一个问题开始<br />了解更多陕投信息</p>
+        <a id="avatar-link" href="../ai-avatar/">打开数字人 <span aria-hidden="true">↗</span></a>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div>
+          <strong>AI 问答</strong><span class="header-divider"></span
+          ><span class="product-name">陕投集团智能问答助手</span>
+        </div>
+        <button class="mobile-new" type="button" data-new-chat aria-label="新建对话">
+          ＋ 新对话
+        </button>
+        <span class="desktop-status" id="status" role="status">等待提问</span>
+      </header>
+
+      <section class="conversation" id="conversation" aria-label="问答内容" tabindex="0">
+        <div class="welcome" id="welcome">
+          <div class="welcome-avatar">
+            <img src="../ai-avatar/ai-avatar.svg" alt="陕投 AI 助手" />
+          </div>
+          <h1>关于陕投，你想了解什么？</h1>
+          <p class="welcome-intro">
+            集团概况、企业文化、组织架构与业务信息，<br
+              class="desktop-break"
+            />在这里提问，也可以接着追问。
+          </p>
+          <div class="suggestions" aria-label="试试这样问">
+            <button type="button" data-question="请介绍一下「陕投集团智能问答助手」能帮我做什么。">
+              <span class="suggestion-title">认识问答助手</span><span>你可以帮我了解哪些信息？</span
+              ><span class="suggestion-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" data-question="请介绍陕投集团的基本情况和主要业务。">
+              <span class="suggestion-title">了解陕投集团</span
+              ><span>集团概况与主要业务是什么？</span
+              ><span class="suggestion-icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" data-question="陕投集团的企业文化和核心价值观是什么？">
+              <span class="suggestion-title">走近企业文化</span
+              ><span>集团倡导怎样的核心价值观？</span
+              ><span class="suggestion-icon" aria-hidden="true">↗</span>
+            </button>
+          </div>
+        </div>
+        <div class="messages" id="messages" role="log" aria-label="对话记录" aria-live="off"></div>
+      </section>
+
+      <div class="composer-area">
+        <div class="error-banner" id="error" role="alert" hidden></div>
+        <form class="composer" id="chat-form">
+          <label class="sr-only" for="question">输入你的问题</label>
+          <textarea
+            id="question"
+            rows="2"
+            maxlength="2000"
+            placeholder="输入你想了解的问题…"
+            enterkeyhint="send"
+          ></textarea>
+          <div class="composer-toolbar">
+            <span class="input-hint"
+              >支持连续追问<span class="keyboard-hint">，Shift + Enter 换行</span></span
+            >
+            <div class="composer-actions">
+              <span id="count">0 / 2000</span
+              ><button id="stop" type="button" hidden>
+                <span aria-hidden="true">■</span> 停止生成</button
+              ><button id="send" type="submit" disabled>
+                发送 <span aria-hidden="true">↑</span>
+              </button>
+            </div>
+          </div>
+        </form>
+        <p class="composer-footnote">对话仅保留在当前页面，新建对话将清空上下文。</p>
+      </div>
+    </main>
+    <noscript>请启用 JavaScript 后使用智能问答。</noscript>
+  </body>
+</html>

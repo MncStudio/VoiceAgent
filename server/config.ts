@@ -10,6 +10,9 @@ const schema = z.object({
   YUXI_BASE_URL: z.url().default('http://127.0.0.1:5050'),
   YUXI_API_KEY: z.string().default(''),
   YUXI_AGENT_SLUG: z.string().default('wms'),
+  // 填写完整 OpenAPI /chat 地址时使用公开 chat 接口；留空沿用 agent/runs。
+  YUXI_CHAT_URL: z.union([z.url(), z.literal('')]).default(''),
+  YUXI_USER_ID: z.string().default('external-user-001'),
   ASR_MODEL: z.string().default('paraformer-realtime-v2'),
   ASR_VOCABULARY_ID: z.string().default(''),
   // 百炼 Paraformer v2 的 VAD 断句静音阈值（ms），0 表示使用服务默认值。
@@ -47,6 +50,8 @@ const schema = z.object({
   LOCAL_ASR_URL: z.url().default('ws://127.0.0.1:10095'),
   LOCAL_TTS_URL: z.url().default('http://127.0.0.1:50000/inference_sft'),
   LOCAL_TTS_VOICE: z.string().default('中文女'),
+  LOCAL_TTS_PROMPT_WAV: z.string().default(''),
+  LOCAL_TTS_PROMPT_TEXT: z.string().default(''),
   LOCAL_LLM_API_KEY: z.string().default('local'),
   TURN_MODEL: z.string().default(''),
   SPECULATIVE: z.enum(['true', 'false']).default('true'),

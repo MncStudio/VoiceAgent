@@ -467,6 +467,8 @@ export class Conversation {
         this.state === 'THINKING' ? 2000 : 1200,
       );
     } else if (mode === 'query') this.armNoSpeech(noSpeechMs);
+    // HTTP 文件识别：唤醒可能晚于端侧 VAD 停顿到达，先提交已回放的唤醒片段。
+    if (this.asr?.batch && !this.userSpeaking) this.asr.finish();
   }
   private rewakeOpen() {
     return (
@@ -609,6 +611,13 @@ export class Conversation {
     this.setState('IDLE');
   }
   private finishListening() {
+    if (
+      this.asr?.batch &&
+      (this.asr.pending || (this.userSpeaking && performance.now() - this.speechAt < 30000))
+    ) {
+      this.timeout = setTimeout(() => this.finishListening(), 250);
+      return;
+    }
     // 用户还在说（例如追问开头被短暂静音分隔），不因“无结果”超时结束聆听。
     if (
       !this.candidate &&
@@ -784,6 +793,7 @@ export class Conversation {
   private vad(speaking: boolean, target: boolean) {
     const started = speaking && !this.userSpeaking;
     this.userSpeaking = speaking;
+    if (!speaking && this.asr?.batch) this.asr.finish();
     if (this.speakerLocked && !speaking) this.speakerMatch = target;
     if (started) {
       this.speechAt = performance.now();
@@ -833,6 +843,13 @@ export class Conversation {
     this.lastVerifyText = '';
   }
   private finishBarge() {
+    if (
+      this.asr?.batch &&
+      (this.asr.pending || (this.userSpeaking && performance.now() - this.speechAt < 30000))
+    ) {
+      this.duckTimer = setTimeout(() => this.finishBarge(), 250);
+      return;
+    }
     if (this.candidate) this.logRejected();
     this.closeRecognizer();
     // timeout 此时可能是宿主问答的 120 秒兜底，只有唤醒复核才需要清掉。
