@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>小能 · 动作预览</title>
+  <link rel="stylesheet" href="avatar.css">
+  <link rel="stylesheet" href="preview.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="intro">小能 / 动作预览</p><h1>看动作，就知道它在做什么。</h1><p class="description">用耳罩灯环显示麦克风状态，用面屏音波显示扩声状态。点耳罩、嘴部或头顶的感叹号查看原因。</p></div>
+      <button id="theme" type="button" aria-pressed="false">切换深色背景</button>
+    </header>
+    <section class="audio-preview-controls" aria-label="模拟工作站音频状态">
+      <label for="preview-mic">耳罩麦克风</label>
+      <select id="preview-mic"></select>
+      <label for="preview-output">面屏扩声</label>
+      <select id="preview-output"></select>
+      <label class="preview-size"><input id="preview-size" type="checkbox"> 现场尺寸</label>
+    </section>
+    <section class="board" aria-label="数字人状态预览"></section>
+    <footer>状态为预览模拟。<a href="index.html">打开数字人</a></footer>
+  </main>
+  <script type="module" src="preview.js"></script>
+</body>
+</html>

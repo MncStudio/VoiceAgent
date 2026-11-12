@@ -2,6 +2,11 @@ const http = require('node:http');
 const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
+const { onsiteOrigin } = require('./config.cjs');
+
+const onsiteCa = fs.readFileSync(path.join(__dirname, 'shantou-ca.crt'));
+const voicePath = /^\/api\/sessions\/[^/]+\/voice$/u;
+const livekitPath = /^\/livekit\/rtc(?:\/v1)?(?:\/validate)?$/u;
 
 const proxyPath =
   /^\/(?:api\/|sdk\/|models\/|vendor\/|control(?:\?|$)|audio-worklet\.js(?:\?|$)|kws-worker\.js(?:\?|$))/u;
@@ -23,12 +28,50 @@ function headers(req, target) {
   return result;
 }
 
+function onsiteTls(target) {
+  return target.origin === onsiteOrigin ? { ca: onsiteCa } : {};
+}
+
+async function relayVoiceResponse(response, res, responseHeaders, origin) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response) {
+    size += chunk.length;
+    if (size > 64 * 1024) throw new Error('voice session response too large');
+    chunks.push(chunk);
+  }
+  let body = Buffer.concat(chunks, size);
+  const voice = JSON.parse(body.toString());
+  const onsiteSignal = `wss://${new URL(onsiteOrigin).host}/livekit`;
+  if (voice?.url === onsiteSignal || voice?.url === `${onsiteSignal}/`) {
+    voice.url = `${origin.replace('http:', 'ws:')}/livekit`;
+    body = Buffer.from(JSON.stringify(voice));
+    delete responseHeaders.etag;
+  }
+  delete responseHeaders['transfer-encoding'];
+  responseHeaders['content-length'] = body.length;
+  res.writeHead(response.statusCode, responseHeaders);
+  res.end(body);
+}
+
+function proxyError(res) {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  res.writeHead(502, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: '无法连接语音服务器，请检查服务地址、网络和证书。' }));
+}
+
 /** 只在 127.0.0.1 监听：提供本地透明 UI，并代理当前 SDK / 语音服务。 */
 async function startLocalServer(getSettings, root = __dirname) {
   let origin;
   const files = new Map([
     ['/pet/index.html', 'assets/avatar/index.html'],
     ['/pet/avatar.js', 'assets/avatar/avatar.js'],
+    ['/pet/avatar.css', 'assets/avatar/avatar.css'],
+    ['/pet/robot-rig.js', 'assets/avatar/robot-rig.js'],
+    ['/pet/robot-rig.svg', 'assets/avatar/robot-rig.svg'],
     ['/pet/ai-avatar.svg', 'assets/avatar/ai-avatar.svg'],
     ['/pet/base.svg', 'assets/avatar/base.svg'],
     ['/desktop/pet.css', 'pet.css'],
@@ -43,28 +86,36 @@ async function startLocalServer(getSettings, root = __dirname) {
       return;
     }
     const route = new URL(req.url, origin).pathname;
-    if (proxyPath.test(req.url)) {
-      const target = endpoint(getSettings().serverUrl, req.url);
+    const base = getSettings().serverUrl;
+    const onsite = base === onsiteOrigin;
+    if (proxyPath.test(req.url) || (onsite && livekitPath.test(route))) {
+      const target = endpoint(base, req.url);
+      const rewriteVoice = onsite && req.method === 'POST' && voicePath.test(route);
+      const requestHeaders = headers(req, target);
+      if (rewriteVoice) requestHeaders['accept-encoding'] = 'identity';
       const upstream = (target.protocol === 'https:' ? https : http).request(
         target,
         {
+          ...onsiteTls(target),
           method: req.method,
-          headers: headers(req, target),
+          headers: requestHeaders,
           timeout: 30000,
         },
         (response) => {
           const responseHeaders = { ...response.headers };
           delete responseHeaders['set-cookie'];
           delete responseHeaders['access-control-allow-origin'];
+          if (rewriteVoice && response.statusCode === 200) {
+            void relayVoiceResponse(response, res, responseHeaders, origin).catch(() => proxyError(res));
+            return;
+          }
+          response.on('error', () => proxyError(res));
           res.writeHead(response.statusCode || 502, responseHeaders);
           response.pipe(res);
         },
       );
       upstream.on('timeout', () => upstream.destroy(new Error('upstream timeout')));
-      upstream.on('error', () => {
-        if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: '无法连接语音服务器，请检查服务地址、网络和证书。' }));
-      });
+      upstream.on('error', () => proxyError(res));
       res.on('close', () => upstream.destroy());
       req.pipe(upstream);
       return;
@@ -98,15 +149,16 @@ async function startLocalServer(getSettings, root = __dirname) {
     }
   });
   server.on('upgrade', (req, socket, head) => {
-    if (
-      new URL(req.url, origin).pathname !== '/control' ||
-      (req.headers.origin && req.headers.origin !== origin)
-    ) {
+    const base = getSettings().serverUrl;
+    const route = new URL(req.url, origin).pathname;
+    const allowed = route === '/control' || (base === onsiteOrigin && livekitPath.test(route));
+    if (!allowed || (req.headers.origin && req.headers.origin !== origin)) {
       socket.destroy();
       return;
     }
-    const target = endpoint(getSettings().serverUrl, req.url);
+    const target = endpoint(base, req.url);
     const request = (target.protocol === 'https:' ? https : http).request(target, {
+      ...onsiteTls(target),
       headers: headers(req, target),
       timeout: 10000,
     });

@@ -1,3 +1,8 @@
+type MicrophoneAccess = 'unknown' | 'allowed' | 'blocked' | 'unavailable';
+type PlaybackAccess = 'unknown' | 'allowed' | 'blocked';
+type WorkstationAudioStatus =
+  | { managed: false }
+  | { managed: true; microphone: 'enabled' | 'muted' | 'partial' | 'unknown'; speaker: 'enabled' | 'muted' | 'zero' | 'unknown'; volume?: number };
 /**
  * 超宝 SDK 类型声明。运行时由超宝服务提供：`${baseUrl}/sdk/chaobao-sdk.js`。
  * 用法见 README「在其他项目中接入（SDK）」。
@@ -18,6 +23,25 @@ export type AudioStatus = {
   speaker: string;
   /** 麦克风音量 0~1 */
   level: number;
+  inputDb: number;
+  processedDb: number;
+  peak: number;
+  clipping: boolean;
+  speechProbability: number;
+  speaking: boolean;
+  gain: number;
+  device: string;
+  sampleRate: number;
+  lastKeyword?: string;
+  lastKeywordAt?: number;
+  inputBlocked?: boolean;
+  wakeDetectionOnly?: boolean;
+  captureSettings?: {
+    channelCount?: number;
+    echoCancellation?: boolean;
+    noiseSuppression?: boolean;
+    autoGainControl?: boolean;
+  };
 };
 export type AppConfig = {
   provider: 'demo' | 'dashscope' | 'local';
@@ -36,6 +60,24 @@ export type AppConfig = {
   turnModel: string;
   speculative: boolean;
   speakerThreshold?: number;
+  speakerFocus?: boolean;
+  speakerFocusMode?: 'strict' | 'balanced';
+  microphone?: {
+    gain: number;
+    noiseSuppression: boolean;
+    autoGainControl?: boolean;
+    vadPositive: number;
+    vadNegative: number;
+    minSpeechMs?: number;
+    redemptionMs?: number;
+  };
+  wakeMissLog?: boolean;
+  wakeAsrFallback?: boolean;
+  wakeAliases?: string[];
+  wakeListenMs?: number;
+  playbackInputGuard?: boolean;
+  playbackWakeInterrupt?: boolean;
+  playbackInputTailMs?: number;
   /** tokens：唤醒词的拼音 token 序列（每个元素一种读法），由服务端按 WAKE_WORD 生成。 */
   kws?: { threshold: number; boost: number; denoise: boolean; tokens?: string[] };
   assets: { kws: boolean; vad: boolean; speaker: boolean };
@@ -44,6 +86,8 @@ export type ServerEvent = { type: string; [key: string]: unknown };
 export type ChaobaoOptions = {
   /** 业务问答由宿主处理，通过 question 事件和 appendAnswer 回传正文。 */
   external?: boolean;
+  /** 展厅数字人页面，允许按受信任网关识别的工作站 IP 接收中控点位。 */
+  screenAvatar?: boolean;
   /** 超宝服务地址，如 https://chaobao.example.com 或 /chaobao；缺省为当前页面同源。 */
   baseUrl?: string;
   /** 断线自动重连，默认 true。 */
@@ -61,6 +105,7 @@ export type ChaobaoEventMap = {
   /** 播报音量 0~1，驱动口型 */
   level: number;
   audio: AudioStatus;
+  audioAccess: { microphone?: MicrophoneAccess; playback?: PlaybackAccess };
   connection: ChaobaoConnection;
   voice: boolean;
   wake: { chime: boolean };
@@ -93,6 +138,7 @@ export declare class ChaobaoAssistant {
   enableVoice(): Promise<void>;
   disableVoice(): Promise<void>;
   toggleVoice(): Promise<void>;
+  workstationAudioStatus(signal?: AbortSignal): Promise<WorkstationAudioStatus | undefined>;
   /** 点按唤醒 */
   wake(): Promise<void>;
   sendText(text: string): Promise<void>;

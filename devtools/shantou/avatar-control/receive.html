@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>中控 UDP 接收调试</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; color: #183143; background: #eef4f6; }
+    body { margin: 0; }
+    main { max-width: 52rem; margin: 1rem auto; padding: 1.25rem; }
+    h1 { margin: .5rem 0; font-size: 1.6rem; }
+    p { color: #415b6a; }
+    input, button { box-sizing: border-box; min-height: 2.75rem; padding: .45rem .65rem; border: 1px solid #819ba9; border-radius: .4rem; font: inherit; }
+    input { width: min(100%, 22rem); }
+    button { color: #fff; background: #0b6481; cursor: pointer; }
+    .table { overflow-x: auto; border: 1px solid #ccdde4; border-radius: .45rem; background: #fff; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; }
+    th, td { padding: .65rem; border-bottom: 1px solid #e1ebef; }
+    th { white-space: nowrap; background: #e0eef3; }
+    tr[data-result="dispatched"] td:last-child { color: #08705b; font-weight: 600; }
+  </style>
+</head>
+<body>
+<main>
+  <a href="./">返回发送测试页</a>
+  <h1>中控 UDP 接收调试</h1>
+  <p>开始查看后，在平板点一次原中控按钮。列表每两秒刷新，网页代发的指令会单独标记。</p>
+  <form id="receive">
+    <label for="key">中控控制码</label><br>
+    <input id="key" type="password" required autocomplete="off" placeholder="粘贴完整 HEX 指令">
+    <button type="submit">开始查看</button>
+  </form>
+  <p id="status" role="status">等待开始</p>
+  <div class="table">
+    <table>
+      <thead><tr><th>收到时间</th><th>来源</th><th>点号</th><th>字节</th><th>处理结果</th></tr></thead>
+      <tbody id="packets"></tbody>
+    </table>
+  </div>
+</main>
+<script type="module">
+  import { readKey } from './control-key.js';
+  const status = document.getElementById('status');
+  const body = document.getElementById('packets');
+  const button = document.querySelector('button');
+  const results = {
+    dispatched: '已交给目标屏',
+    already_in_state: '目标已处于所需状态',
+    unknown_point: '点号不存在',
+    screen_offline: '目标屏语音未在线',
+    multiple_sessions: '同一屏有多个语音会话',
+    missing_key: '只收到点号，缺少控制码',
+    literal_hex: '收到 HEX 文本，请用中控的 HEX 发送模式',
+    bad_key: '控制码不正确',
+    invalid_format: '报文格式不正确',
+  };
+  document.getElementById('receive').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const key = readKey(document.getElementById('key').value);
+    if (!/^[a-f0-9]{32}$/u.test(key)) {
+      status.textContent = '请粘贴完整 HEX 指令，或输入 32 位控制码。';
+      return;
+    }
+    button.disabled = true;
+    let startedAt;
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/avatar-control/received', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          status.textContent = data.error ?? '读取失败';
+          button.disabled = false;
+          return;
+        }
+        startedAt ??= data.now;
+        const newPackets = data.received.filter((packet) => packet.receivedAt >= startedAt);
+        status.textContent = newPackets.length
+          ? `监听 UDP ${data.port} · 本次查看收到 ${newPackets.length} 条（最多 100 条）`
+          : `监听 UDP ${data.port} · 开始查看后尚未收到报文`;
+        const rows = data.received.map((packet) => {
+          const row = document.createElement('tr');
+          row.dataset.result = packet.result;
+          const source = packet.source === '127.0.0.1'
+            ? '网页代发'
+            : `${packet.source}:${packet.sourcePort}`;
+          for (const value of [
+            new Date(packet.receivedAt).toLocaleTimeString(),
+            source,
+            packet.point ?? '—',
+            packet.bytes,
+            results[packet.result] ?? packet.result,
+          ]) {
+            row.insertCell().textContent = value;
+          }
+          return row;
+        });
+        body.replaceChildren(...rows);
+        setTimeout(refresh, 2000);
+      } catch {
+        status.textContent = '连接失败，请重新开始查看。';
+        button.disabled = false;
+      }
+    };
+    await refresh();
+  });
+</script>
+</body>
+</html>

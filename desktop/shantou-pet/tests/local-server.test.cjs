@@ -1,8 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const https = require('node:https');
 const { once } = require('node:events');
 const WebSocket = require('ws');
+const { onsiteOrigin } = require('../app/config.cjs');
 const { startLocalServer } = require('../app/local-server.cjs');
 
 test('本地代理只提供桌宠资源，保留服务前缀并转发控制 WebSocket', async () => {
@@ -27,6 +29,8 @@ test('本地代理只提供桌宠资源，保留服务前缀并转发控制 WebS
     assert.equal(page.status, 200);
     assert.match(await page.text(), /\/desktop\/pet\.js/);
     assert.match(page.headers.get('content-security-policy'), /object-src 'none'/);
+    for (const route of ['/pet/avatar.css', '/pet/robot-rig.js', '/pet/robot-rig.svg'])
+      assert.equal((await fetch(local.origin + route)).status, 200);
     for (const route of ['/.env', '/app/main.cjs', '/pet/../../package.json'])
       assert.equal((await fetch(local.origin + route)).status, 404);
     assert.equal(
@@ -60,4 +64,58 @@ test('本地代理只提供桌宠资源，保留服务前缀并转发控制 WebS
     upstream.close();
     wss.close();
   }
+});
+
+test('现场代理为 SDK 和 LiveKit 信令使用现场 CA，其他服务继续使用标准 TLS', async (t) => {
+  const onsiteVoice = `wss://${new URL(onsiteOrigin).host}/livekit`;
+  let voiceUrl = onsiteVoice;
+  let serverUrl = onsiteOrigin;
+  const upstream = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ url: voiceUrl, token: 'test-token' }));
+  });
+  const wss = new WebSocket.Server({ server: upstream });
+  wss.on('connection', (socket, req) => socket.send(req.url));
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const requests = [];
+  t.mock.method(https, 'request', (target, options, callback) => {
+    requests.push({ target, options });
+    return http.request(
+      `http://127.0.0.1:${upstream.address().port}${target.pathname}${target.search}`,
+      options,
+      callback,
+    );
+  });
+  const local = await startLocalServer(() => ({ serverUrl }));
+  t.after(() => {
+    for (const client of wss.clients) client.terminate();
+    wss.close();
+    local.server.closeAllConnections();
+    local.server.close();
+    upstream.closeAllConnections();
+    upstream.close();
+  });
+  const sdk = await fetch(local.origin + '/sdk/chaobao-sdk.js');
+  assert.equal(sdk.status, 200);
+  await sdk.text();
+  assert.match(requests[0].options.ca.toString(), /BEGIN CERTIFICATE/u);
+  assert.equal(requests[0].options.rejectUnauthorized, undefined);
+  const voice = () => fetch(local.origin + '/api/sessions/test/voice', { method: 'POST' });
+  const reply = await (await voice()).json();
+  assert.equal(reply.url, local.origin.replace('http:', 'ws:') + '/livekit');
+  assert.equal(reply.token, 'test-token');
+  assert.equal(requests.at(-1).options.headers['accept-encoding'], 'identity');
+  const socket = new WebSocket(reply.url + '/rtc/v1?access_token=test', { origin: local.origin });
+  t.after(() => socket.terminate());
+  assert.equal((await once(socket, 'message'))[0].toString(), '/livekit/rtc/v1?access_token=test');
+  assert.deepEqual(requests.at(-1).options.ca, requests[0].options.ca);
+
+  voiceUrl = 'wss://separate.example/livekit';
+  assert.equal((await (await voice()).json()).url, voiceUrl);
+  serverUrl = 'https://other.example';
+  voiceUrl = onsiteVoice;
+  assert.equal((await (await voice()).json()).url, onsiteVoice);
+  assert.equal(requests.at(-1).options.ca, undefined);
+  assert.equal((await fetch(local.origin + '/livekit/rtc/v1/validate')).status, 404);
 });

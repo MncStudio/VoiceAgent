@@ -21,6 +21,8 @@ const schema = z.object({
   ASR_HOTWORDS: z.string().default('超宝:20'),
   // 声纹余弦相似度阈值，需用真实录音标定。
   SPEAKER_THRESHOLD: z.coerce.number().min(0).max(1).default(0.5),
+  SPEAKER_FOCUS: z.enum(['true', 'false']).default('false'),
+  SPEAKER_FOCUS_MODE: z.enum(['strict', 'balanced']).default('strict'),
   TTS_MODEL: z.string().default('cosyvoice-v2'),
   TTS_VOICE: z.string().default('longxiaochun_v2'),
   LIVEKIT_URL: z.url().default('ws://127.0.0.1:7880'),
@@ -31,10 +33,20 @@ const schema = z.object({
   WAKE_WORD: z.string().default('你好超宝'),
   // 唤醒词常被听成的近音写法，逗号分隔（如 你好小严,你好小云）：本地唤醒也会听这些读音，复核时也算唤醒。
   WAKE_WORD_ALIASES: z.string().default(''),
+  // 待机时允许 ASR 对句首完整唤醒词兜底；现场按需开启，不放宽任意错字。
+  WAKE_ASR_FALLBACK: z.enum(['true', 'false']).default('false'),
+  WAKE_LISTEN_MS: z.coerce.number().int().min(5000).max(60000).default(15000),
+  // 独立扩音器现场隔离普通回录；可通过独立 KWS 短音频复核保留唤醒打断。
+  PLAYBACK_INPUT_GUARD: z.enum(['true', 'false']).default('false'),
+  PLAYBACK_WAKE_INTERRUPT: z.enum(['true', 'false']).default('true'),
+  PLAYBACK_INPUT_TAIL_MS: z.coerce.number().int().min(300).max(3000).default(1000),
   // 只说唤醒词时的语音应答，逗号分隔多条随机播报；设为空字符串则改为提示音。
   /** 唤醒词的拼音 token（可选，多个读法用 | 分隔）；留空按 WAKE_WORD 自动生成。 */
   WAKE_WORD_PINYIN: z.string().default(''),
   WAKE_ACK: z.string().default('我在'),
+  WAKE_ACK_FILE: z.string().default(''),
+  WAKE_ACK_FILE_TEXT: z.string().default('我在'),
+  WAKE_ACK_DELAY_MS: z.coerce.number().int().min(0).max(1000).default(250),
   // 回答过程中再次唤醒（停止当前回答）后的语音应答，逗号分隔；留空则沿用 WAKE_ACK。
   REWAKE_ACK: z.string().default('我在'),
   // 本地唤醒（sherpa-onnx）灵敏度：阈值越低越容易唤醒，加权越高越容易唤醒。
@@ -43,6 +55,16 @@ const schema = z.object({
   KWS_BOOST: z.coerce.number().min(0.5).max(5).default(2),
   // 唤醒链路是否叠加 RNNoise（浏览器已自带降噪，叠加可能损伤语音，建议实测对比）。
   KWS_DENOISE: z.enum(['true', 'false']).default('true'),
+  MIC_GAIN: z.coerce.number().min(0.5).max(6).default(1),
+  MIC_NOISE_SUPPRESSION: z.enum(['true', 'false']).default('true'),
+  MIC_AUTO_GAIN_CONTROL: z.enum(['true', 'false']).default('true'),
+  VAD_POSITIVE_THRESHOLD: z.coerce.number().min(0.1).max(0.95).default(0.65),
+  VAD_NEGATIVE_THRESHOLD: z.coerce.number().min(0.05).max(0.9).default(0.4),
+  VAD_MIN_SPEECH_MS: z.coerce.number().int().min(100).max(1500).default(160),
+  VAD_REDEMPTION_MS: z.coerce.number().int().min(100).max(2000).default(250),
+  AVATAR_UDP_PORT: z.coerce.number().int().min(1).max(65535).default(8765),
+  AVATAR_UDP_KEY: z.string().regex(/^(?:[a-f0-9]{32})?$/u).default(''),
+  AVATAR_PROXY_KEY: z.string().regex(/^(?:[a-f0-9]{32})?$/u).default(''),
   PORT: z.coerce.number().default(3001),
   // 同时在线的语音页面数量；失联连接由服务端心跳回收。
   MAX_SESSIONS: z.coerce.number().int().min(1).max(256).default(32),

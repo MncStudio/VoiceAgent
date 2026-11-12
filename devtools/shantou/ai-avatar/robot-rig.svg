@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 40 408 385.014" fill="none" aria-hidden="true">
+  <!-- Geometry, materials and all original face details come from the supplied asset. -->
+  <defs>
+    <image id="original" href="ai-avatar.svg" x="0" y="40" width="408" height="385.014"/>
+    <filter id="glow" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <g data-bone="root">
+    <g data-show="LISTENING CANDIDATE CONNECTING" stroke="var(--signal, #6fe3ff)" stroke-width="3" stroke-linecap="round">
+      <path data-effect="listen" data-phase="0" d="M11 215q-15 33 0 66M402 249q15 33 0 66"/>
+      <path data-effect="listen" data-phase="0.5" d="M1 201q-22 47 0 93M412 235q22 47 0 93"/>
+    </g>
+    <g data-show="THINKING" fill="var(--signal, #b9a1ff)">
+      <circle data-effect="thought" data-phase="0" cx="308" cy="105" r="11"/><circle data-effect="thought" data-phase="0.9" cx="326" cy="85" r="7"/><circle data-effect="thought" data-phase="1.8" cx="338" cy="65" r="4"/>
+    </g>
+    <g data-bone="head">
+      <!-- Keep original pixels together so head movements never expose rectangular cut seams. -->
+      <use href="#original"/>
+      <g data-bone="leftEar"><path data-show="LISTENING CANDIDATE CONNECTING" d="M30 208q-12 50 7 97" stroke="var(--signal, #6fe3ff)" stroke-width="3" stroke-linecap="round" opacity=".8"/></g>
+      <g data-bone="rightEar"><ellipse data-show="LISTENING CANDIDATE CONNECTING" cx="372" cy="297" rx="23" ry="49" transform="rotate(11 372 297)" stroke="var(--signal, #6fe3ff)" stroke-width="3" opacity=".8"/></g>
+      <g data-bone="topScreen">
+        <g data-show="IDLE CONNECTING CANDIDATE LISTENING SPEAKING" stroke="#b1eeff" stroke-width="2.5" stroke-linecap="round">
+          <path data-screen-bar="" d="m187 111 3-11"/><path data-screen-bar="" d="m199 106 4-18"/><path data-screen-bar="" d="m211 102 4-13"/><path data-screen-bar="" d="m224 96 4-20"/>
+        </g>
+        <g data-show="THINKING" fill="#c3afff"><circle cx="191" cy="109" r="3"/><circle cx="205" cy="101" r="3"/><circle cx="219" cy="93" r="3"/></g>
+        <g data-show="INTERRUPT"><path d="m189 78 44-3-10 48-43 5Z" fill="#102b60" opacity=".88"/><path d="m196 88-5 26m21-28-5 26" stroke="#ffc474" stroke-width="5" stroke-linecap="round"/></g>
+        <g data-show="ERROR"><path d="m189 78 44-3-10 48-43 5Z" fill="#102b60" opacity=".88"/><path d="m204 88-3 17" stroke="#ff9c8e" stroke-width="5" stroke-linecap="round"/><circle cx="198" cy="114" r="2.8" fill="#ff9c8e"/></g>
+      </g>
+      <g data-bone="leftEye"><path data-show="THINKING" d="m129 219 12 24 26 4-19 20 4 27-24-13-25 13 5-27-20-20 27-4Z" stroke="var(--signal, #b9a1ff)" stroke-width="2" opacity=".45"/></g>
+      <g data-bone="rightEye"><rect data-show="CANDIDATE" x="214" y="239" width="27" height="64" rx="13" stroke="var(--signal, #6fe3ff)" stroke-width="2" opacity=".4"/></g>
+      <g data-show="IDLE CANDIDATE LISTENING THINKING SPEAKING" data-effect="eye" stroke="#86e9ff" stroke-width="2" filter="url(#glow)">
+        <path d="m129 219 12 24 26 4-19 20 4 27-24-13-25 13 5-27-20-20 27-4Z"/>
+        <rect x="216" y="242" width="23" height="58" rx="11.5"/>
+      </g>
+      <!-- The supplied character has no mouth: speech is shown inside its original glass screen. -->
+      <g data-bone="mouth" fill="var(--signal, #67e5ff)">
+        <g data-part="equalizer">
+          <rect x="156" y="326" width="5" height="6" rx="2.5"/><rect x="168" y="319" width="5" height="13" rx="2.5"/><rect x="180" y="323" width="5" height="9" rx="2.5"/><rect x="192" y="315" width="5" height="17" rx="2.5"/><rect x="204" y="320" width="5" height="12" rx="2.5"/><rect x="216" y="325" width="5" height="7" rx="2.5"/>
+        </g>
+      </g>
+      <path data-show="INTERRUPT" d="m91 352 28 8 19-4" stroke="#ffbd72" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+    </g>
+  </g>
+</svg>

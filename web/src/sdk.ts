@@ -1,3 +1,4 @@
+import type { MicrophoneAccess, PlaybackAccess, WorkstationAudioStatus } from '../../shared/audio-access';
 /**
  * 超宝 SDK：把唤醒、VAD、声纹、LiveKit 音频和对话协议封装成与框架无关的类，
  * 宿主页面（Vue / React / 原生）只负责界面，用事件驱动形象、字幕和按钮。
@@ -19,6 +20,8 @@ export type ChaobaoMessage = {
 export type ChaobaoOptions = {
   /** 业务问答由宿主处理，通过 question 事件和 appendAnswer 回传正文。 */
   external?: boolean;
+  /** 展厅数字人页面，允许按受信任网关识别的工作站 IP 接收中控点位。 */
+  screenAvatar?: boolean;
   /** 超宝服务地址，如 https://chaobao.example.com 或 /chaobao；缺省为当前页面同源。 */
   baseUrl?: string;
   /** 断线后自动重连（默认 true）。 */
@@ -45,6 +48,7 @@ export type ChaobaoEventMap = {
   level: number;
   /** 端侧模型状态与麦克风音量（level 0~1）。 */
   audio: AudioStatus;
+  audioAccess: { microphone?: MicrophoneAccess; playback?: PlaybackAccess };
   connection: ChaobaoConnection;
   /** 麦克风（语音）是否开启。 */
   voice: boolean;
@@ -86,6 +90,7 @@ export class ChaobaoAssistant {
       reconnect: true,
       rememberVoice: false,
       external: false,
+      screenAvatar: false,
       ...options,
     };
     setServiceBase(this.options.baseUrl);
@@ -192,6 +197,8 @@ export class ChaobaoAssistant {
       (level) => this.emit('level', level),
       () => void this.recover(),
       this.options.external,
+      this.options.screenAvatar,
+      (status) => this.emit('audioAccess', status),
     );
   }
   /** 建立对话会话（文字即可用）；重复调用会复用已有连接。 */
@@ -243,6 +250,9 @@ export class ChaobaoAssistant {
     this.state = 'IDLE';
     this.emit('state', { state: 'IDLE' });
     await old?.close().catch(() => {});
+  }
+  async workstationAudioStatus(signal?: AbortSignal): Promise<WorkstationAudioStatus | undefined> {
+    if (this.options.screenAvatar) return this.client?.workstationAudioStatus(signal);
   }
   async toggleVoice() {
     if (this.voice) await this.disableVoice();

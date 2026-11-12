@@ -18,8 +18,8 @@ services:
 
   voice-agent:
     build:
-      context: ./voice-agent/releases/20261021-151110/app
-    image: jiashidun/sigc-voice-agent:20261021-autolisten
+      context: ./voice-agent/releases/20261029-191532-device-audio-mono/image
+    image: jiashidun/sigc-voice-agent:20261029-191532-device-audio-mono
     container_name: sigc-voice-agent
     restart: unless-stopped
     env_file:

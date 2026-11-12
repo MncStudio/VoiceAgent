@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 
+const onsiteOrigin = 'https://192.168.112.23';
 const defaults = Object.freeze({
-  serverUrl: 'https://192.168.112.23',
+  serverUrl: onsiteOrigin,
   alwaysOnTop: true,
   launchAtLogin: false,
   autoListen: false,
@@ -68,4 +69,4 @@ function clampPosition(position, size, workArea) {
     ),
   };
 }
-module.exports = { defaults, serverUrl, readSettings, editSettings, writeSettings, clampPosition };
+module.exports = { onsiteOrigin, defaults, serverUrl, readSettings, editSettings, writeSettings, clampPosition };

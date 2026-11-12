@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数字人中控测试</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #183143; background: #eef4f6; }
+    * { box-sizing: border-box; }
+    main { max-width: 34rem; margin: 6vh auto; padding: 1.5rem; background: #fff; border-radius: 1rem; border: 1px solid #ccdde4; }
+    h1 { margin: 0 0 .3rem; font-size: 1.6rem; }
+    p { margin: .4rem 0 1.25rem; color: #415b6a; }
+    label { display: block; margin: 1rem 0 .35rem; font-weight: 600; }
+    input, select, button { font: inherit; min-height: 2.75rem; padding: .5rem .7rem; border-radius: .45rem; }
+    input, select { width: 100%; border: 1px solid #819ba9; background: #fff; color: inherit; }
+    .buttons { display: flex; gap: .75rem; margin-top: 1.25rem; }
+    button { flex: 1; border: 1px solid #0b6481; background: #0b6481; color: white; font-weight: 600; cursor: pointer; }
+    button[value="1"] { background: #fff; color: #0b6481; }
+    button:disabled { opacity: .6; cursor: wait; }
+    output { display: block; margin-top: 1.25rem; padding: .75rem; background: #edf5f8; border-radius: .45rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (max-width: 36rem) { main { margin: 1rem; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>数字人中控测试</h1>
+  <p>网页把指令交给现场服务器，由服务器发送 UDP。用它检查选中的数字人页面是否能收到唤醒或打断指令。</p>
+  <p><a href="receive.html">查看服务器收到的 UDP</a></p>
+  <form id="test">
+    <label for="screen">目标屏幕</label>
+    <select id="screen">
+      <option value="49">序章 · 192.168.112.2</option>
+      <option value="51">党建领航 · 192.168.112.12</option>
+      <option value="53">人力资源 · 192.168.112.11</option>
+      <option value="55">经营管控左 · 192.168.112.8</option>
+      <option value="57">经营管控中 · 192.168.112.9</option>
+      <option value="59">经营管控右 · 192.168.112.10</option>
+      <option value="61">未来展望 · 192.168.112.13</option>
+      <option value="63" selected>投资建设 · 192.168.112.150</option>
+      <option value="71">调度中心 · 192.168.110.170</option>
+    </select>
+    <label for="key">中控控制码</label>
+    <input type="password" id="key" required autocomplete="off" placeholder="粘贴配置文件里的完整 HEX 指令">
+    <div class="buttons">
+      <button value="0" type="submit">唤醒</button>
+      <button value="1" type="submit">打断</button>
+    </div>
+  </form>
+  <output id="result" aria-live="polite">等待测试</output>
+</main>
+<script type="module">
+  import { readKey } from './control-key.js';
+  const form = document.getElementById('test');
+  const screen = document.getElementById('screen');
+  const result = document.getElementById('result');
+  const buttons = form.querySelectorAll('button');
+  const errors = {
+    screen_offline: '目标屏没有在线的数字人语音会话，请打开或刷新该屏页面。',
+    multiple_sessions: '该工作站开了多个数字人页面，请只保留一个。',
+    unknown_point: '服务器无法识别该点号。',
+  };
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const key = readKey(document.getElementById('key').value);
+    if (!/^[a-f0-9]{32}$/u.test(key)) {
+      result.textContent = '请从配置文件粘贴完整 HEX 指令，或输入 32 位控制码。';
+      return;
+    }
+    const point = Number(screen.value) + Number(event.submitter?.value ?? 0);
+    const title = `点号 ${point} · ${screen.selectedOptions[0].textContent} · ${point % 2 ? '唤醒' : '打断'}`;
+    buttons.forEach((button) => button.disabled = true);
+    result.textContent = title + '\n正在发送…';
+    try {
+      const response = await fetch('/api/avatar-control/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ point, key }),
+      });
+      const data = await response.json();
+      const detail = data.ok
+        ? data.dispatched
+          ? '指令已交给目标屏。请观察现场画面或听播报。'
+          : '目标已处于该指令要求的状态，本次未重复执行。'
+        : errors[data.error] ?? data.error ?? '服务器返回异常。';
+      result.textContent = title + '\n' + detail;
+    } catch {
+      result.textContent = title + '\n连接失败，请检查现场网络后再试。';
+    } finally {
+      buttons.forEach((button) => button.disabled = false);
+    }
+  });
+</script>
+</body>
+</html>

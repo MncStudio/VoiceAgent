@@ -22,7 +22,14 @@ export const clientEventSchema = z.discriminatedUnion('type', [
     reason: z.enum(['wake', 'stop', 'pause', 'next', 'speech']),
     heardChars: z.number().int().min(0).max(20000).optional(),
   }),
-  z.object({ type: z.literal('vad'), speaking: z.boolean(), target: z.boolean() }),
+  z.object({
+    type: z.literal('vad'),
+    speaking: z.boolean(),
+    target: z.boolean(),
+    utteranceId: z.string().min(1).max(128).optional(),
+    valid: z.boolean().optional(),
+    speechMs: z.number().min(0).max(600000).optional(),
+  }),
   z.object({
     type: z.literal('speaker'),
     locked: z.boolean(),
@@ -31,6 +38,10 @@ export const clientEventSchema = z.discriminatedUnion('type', [
     final: z.boolean().optional(),
     score: z.number().min(-1).max(1).optional(),
     speechMs: z.number().min(0).max(600000).optional(),
+    utteranceId: z.string().min(1).max(128).optional(),
+    wakeId: z.string().min(1).max(128).optional(),
+    trusted: z.boolean().optional(),
+    quality: z.enum(['clean', 'short', 'playback', 'unknown']).optional(),
   }),
   z.object({
     type: z.literal('playback'),
@@ -45,10 +56,40 @@ export const clientEventSchema = z.discriminatedUnion('type', [
     done: z.boolean().optional(),
   }),
   z.object({ type: z.literal('reset') }),
+  z.object({ type: z.literal('diagnose') }),
+  z.object({ type: z.literal('keyword'), keyword: z.enum(['别说了', '暂停', '下一个']) }),
+  // 播报隔离中的 KWS 候选：最多 3 秒 16kHz 单声道 int16 PCM，仅用于唤醒复核。
+  z.object({
+    type: z.literal('wake-audio'),
+    pcm: z
+      .string()
+      .min(4)
+      .max(128000)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/u),
+  }),
 ]);
 export type ClientEvent = z.infer<typeof clientEventSchema>;
 export type ServerEvent =
   | { type: 'state'; state: AssistantState; followupUntil?: number }
+  /** 收音排查信息，独立于对话记录，不会触发问答。 */
+  | {
+      type: 'heard';
+      id: string;
+      text: string;
+      final: boolean;
+      source: 'standby' | 'conversation' | 'wake-check' | 'manual' | 'playback';
+      status: 'listening' | 'recognized' | 'empty' | 'error' | 'cancelled' | 'suppressed';
+      detail?: string;
+      utteranceId?: string;
+      wakeId?: string;
+      startedAt?: number;
+      endedAt?: number;
+      speechMs?: number;
+      score?: number;
+      speakerTrusted?: boolean;
+      sampleQuality?: string;
+      decisionReason?: string;
+    }
   | { type: 'transcript'; text: string; final: boolean }
   | { type: 'question'; text: string; turnId: string }
   | { type: 'delta'; text: string; turnId: string }
@@ -75,7 +116,17 @@ export type ServerEvent =
   | { type: 'error'; message: string }
   | { type: 'notice'; message: string }
   /** chime=true 时由浏览器播放提示音；否则服务端会在需要时播报语音应答。 */
-  | { type: 'wake-confirmed'; chime: boolean }
+  | {
+      type: 'wake-confirmed';
+      chime: boolean;
+      wakeId?: string;
+      audio?: string;
+      sampleQuality?: 'clean' | 'short' | 'playback' | 'unknown';
+      speechMs?: number;
+    }
+  | { type: 'speaker-enroll'; wakeId: string; utteranceId: string }
   /** 服务端即将播放唤醒应答（如“我在”），浏览器需恢复播放音量。 */
   | { type: 'ack'; text: string }
+  /** 扩音器与麦克风分离时隔离回录；恢复事件在音频排空及尾音等待之后发出。 */
+  | { type: 'input-gate'; active: boolean; wakeAllowed?: boolean }
   | { type: 'metrics'; name: string; ms: number };

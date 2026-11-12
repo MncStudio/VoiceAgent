@@ -34,9 +34,12 @@ body {
   pointer-events: none;
   -webkit-user-drag: none;
 }
-#avatarImg {
+.robot {
   width: 142px;
-  height: 134px;
+  pointer-events: none;
+}
+.robot .audio-status-icon {
+  pointer-events: auto;
 }
 .baseWrap {
   width: 200px;
@@ -44,21 +47,6 @@ body {
 }
 #baseImg {
   width: 200px;
-}
-.hint {
-  max-width: 238px;
-  padding: 5px 9px;
-  margin-top: 8px;
-  border-radius: 7px;
-  background: #fffffff0;
-  box-shadow: 0 1px 6px #293c6020;
-  color: #607088;
-  font-size: 11px;
-  line-height: 1.5;
-  text-align: center;
-}
-.hint.hi {
-  color: #5f55c5;
 }
 .pet-controls {
   position: absolute;

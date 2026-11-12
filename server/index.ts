@@ -1,4 +1,5 @@
 import express from 'express';
+import { z } from 'zod';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +15,16 @@ import { clientEventSchema, type ServerEvent } from '../shared/protocol.js';
 import { joinAgent, token } from './livekit.js';
 import { SemanticPolicy } from './semantic.js';
 import { OpenAILLM } from './providers/llm.js';
+import {
+  avatarScreenIp,
+  isAvatarControlPoint,
+  listenForAvatarControl,
+  sendAvatarTestPoint,
+  validControlKey,
+  type AvatarPacketReceipt,
+} from './avatar-control.js';
+import { readWorkstationAudio } from './workstation-audio.js';
+import { loadWakeAck } from './wake-ack.js';
 const app = express();
 const server = createServer(app);
 app.disable('x-powered-by');
@@ -42,17 +53,114 @@ app.use(
   express.json({ limit: '64kb' }),
   createQARouter(() => createLLMProvider(config, 'text')),
 );
+app.use('/api/sessions/:id/mic-test', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '8kb' }));
 type Session = {
   id: string;
   engine: Conversation;
   events: Set<WebSocket>;
+  screenIp?: string;
   agent?: Awaited<ReturnType<typeof joinAgent>>;
   created: number;
   disconnectedAt?: number;
   voicePending?: Promise<void>;
 };
 const sessions = new Map<string, Session>();
+const avatarPacketReceipts: AvatarPacketReceipt[] = [];
+if (config.AVATAR_UDP_KEY && config.AVATAR_PROXY_KEY) {
+  const control = listenForAvatarControl(
+    config.AVATAR_UDP_PORT,
+    config.AVATAR_UDP_KEY,
+    (ip) => [...sessions.values()]
+      .filter(
+        (s) =>
+          s.screenIp === ip &&
+          s.agent &&
+          [...s.events].some((ws) => ws.readyState === WebSocket.OPEN),
+      )
+      .map((s) => s.engine),
+    (receipt) => {
+      avatarPacketReceipts.push(receipt);
+      if (avatarPacketReceipts.length > 100) avatarPacketReceipts.shift();
+    },
+  );
+  server.on('close', () => control.close());
+}
+const avatarControlKeySchema = z.string().regex(/^[a-f0-9]{32}$/u);
+app.use('/api/avatar-control', (req, res, next) => {
+  if (!config.AVATAR_UDP_KEY || !config.AVATAR_PROXY_KEY) {
+    res.status(503).json({ error: '中控服务未启用' });
+    return;
+  }
+  const key = avatarControlKeySchema.safeParse(req.body?.key);
+  if (!key.success || !validControlKey(key.data, config.AVATAR_UDP_KEY)) {
+    res.status(403).json({ error: '控制码不正确' });
+    return;
+  }
+  next();
+});
+app.post('/api/avatar-control/received', (_req, res) => {
+  res.json({ port: config.AVATAR_UDP_PORT, now: Date.now(), received: avatarPacketReceipts.slice().reverse() });
+});
+const avatarTestPointSchema = z.number().int().refine(isAvatarControlPoint);
+app.post('/api/avatar-control/test', async (req, res) => {
+  const point = avatarTestPointSchema.safeParse(req.body?.point);
+  if (!point.success) {
+    res.status(400).json({ error: '点号格式不正确' });
+    return;
+  }
+  try {
+    res.json(await sendAvatarTestPoint(config.AVATAR_UDP_PORT, point.data, config.AVATAR_UDP_KEY));
+  } catch {
+    res.status(502).json({ error: '中控 UDP 服务未响应，请检查服务器' });
+  }
+});
+const pcmField = z
+  .string()
+  .min(4)
+  .max(640000)
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/u);
+const micTestSchema = z.object({
+  id: z.string().uuid(),
+  raw: pcmField,
+  processed: pcmField,
+  startedAt: z.number().finite(),
+  endedAt: z.number().finite(),
+});
+app.post('/api/sessions/:id/mic-test/start', (req, res) => {
+  const session = sessions.get(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: '会话不存在' });
+    return;
+  }
+  try {
+    res.json(session.engine.startMicrophoneTest());
+  } catch (e) {
+    res.status(409).json({ error: e instanceof Error ? e.message : '无法开始录音' });
+  }
+});
+app.post('/api/sessions/:id/mic-test/finish', async (req, res) => {
+  const session = sessions.get(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: '会话不存在' });
+    return;
+  }
+  const parsed = micTestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: '录音数据无效' });
+    return;
+  }
+  try {
+    res.json(await session.engine.microphoneTest.finish(parsed.data));
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '录音对比失败' });
+  }
+});
+app.delete('/api/sessions/:id/mic-test', (req, res) => {
+  sessions.get(req.params.id)?.engine.microphoneTest.cancel();
+  res.sendStatus(204);
+});
+const wakeAckRecording = loadWakeAck(config.WAKE_ACK_FILE, config.WAKE_ACK_FILE_TEXT);
 const publicRoot = path.resolve('web/public');
 const wakeWords = wakeList(config.WAKE_WORD);
 const wakeAliases = wakeList(config.WAKE_WORD_ALIASES).filter((w) => !wakeWords.includes(w));
@@ -126,6 +234,24 @@ app.get('/api/config', (_req, res) =>
     turnModel: config.TURN_MODEL,
     speculative: config.QA_PROVIDER !== 'yuxi' && config.SPECULATIVE === 'true',
     speakerThreshold: config.SPEAKER_THRESHOLD,
+    speakerFocus: config.SPEAKER_FOCUS === 'true',
+    speakerFocusMode: config.SPEAKER_FOCUS_MODE,
+    microphone: {
+      gain: config.MIC_GAIN,
+      noiseSuppression: config.MIC_NOISE_SUPPRESSION === 'true',
+      autoGainControl: config.MIC_AUTO_GAIN_CONTROL === 'true',
+      vadPositive: config.VAD_POSITIVE_THRESHOLD,
+      minSpeechMs: config.VAD_MIN_SPEECH_MS,
+      redemptionMs: config.VAD_REDEMPTION_MS,
+      vadNegative: Math.min(config.VAD_NEGATIVE_THRESHOLD, config.VAD_POSITIVE_THRESHOLD - 0.05),
+    },
+    wakeMissLog: config.WAKE_MISS_LOG === 'true',
+    wakeAsrFallback: config.WAKE_ASR_FALLBACK === 'true',
+    wakeListenMs: config.WAKE_LISTEN_MS,
+    playbackInputGuard: config.PLAYBACK_INPUT_GUARD === 'true',
+    playbackWakeInterrupt: config.PLAYBACK_WAKE_INTERRUPT === 'true',
+    playbackInputTailMs: config.PLAYBACK_INPUT_TAIL_MS,
+    wakeAliases,
     kws: {
       threshold: config.KWS_THRESHOLD,
       boost: config.KWS_BOOST,
@@ -148,11 +274,9 @@ app.post('/api/sessions', (req, res) => {
   reapDisconnectedSessions();
   if (sessions.size >= config.MAX_SESSIONS) {
     res.setHeader('Retry-After', '15');
-    res
-      .status(429)
-      .json({
-        error: `语音会话已达上限（${config.MAX_SESSIONS}），请关闭其他语音页面或稍后重试。`,
-      });
+    res.status(429).json({
+      error: `语音会话已达上限（${config.MAX_SESSIONS}），请关闭其他语音页面或稍后重试。`,
+    });
     return;
   }
   const id = randomUUID();
@@ -183,16 +307,40 @@ app.post('/api/sessions', (req, res) => {
       followupMs: config.FOLLOWUP_MS,
       wakeRequired: config.WAKE_REQUIRED === 'true',
       missLog: config.WAKE_MISS_LOG === 'true',
+      asrWakeFallback: config.WAKE_ASR_FALLBACK === 'true',
+      listenMs: config.WAKE_LISTEN_MS,
+      playbackInputGuard: config.PLAYBACK_INPUT_GUARD === 'true',
+      playbackWakeInterrupt: config.PLAYBACK_WAKE_INTERRUPT === 'true',
+      playbackInputTailMs: config.PLAYBACK_INPUT_TAIL_MS,
+      wakeAckRecording,
+      wakeAckDelayMs: config.WAKE_ACK_DELAY_MS,
       incompleteMs: config.INCOMPLETE_PAUSE_MS,
       speakerReject: Math.max(0, config.SPEAKER_THRESHOLD - 0.15),
+      speakerFocus: config.SPEAKER_FOCUS === 'true',
+      speakerFocusMode: config.SPEAKER_FOCUS_MODE,
+      speakerThreshold: config.SPEAKER_THRESHOLD,
       semantic,
       speculative:
         !req.body?.external && config.QA_PROVIDER !== 'yuxi' && config.SPECULATIVE === 'true',
       external: req.body?.external === true,
     },
   );
-  sessions.set(id, { id, engine, events, created: Date.now() });
+  const screenIp =
+    req.body?.screenAvatar === true &&
+    config.AVATAR_PROXY_KEY &&
+    validControlKey(req.headers['x-avatar-proxy-key'], config.AVATAR_PROXY_KEY)
+      ? avatarScreenIp(req.headers['x-real-ip'])
+      : undefined;
+  sessions.set(id, { id, engine, events, screenIp, created: Date.now() });
   res.json({ id });
+});
+app.get('/api/sessions/:id/audio-status', async (req, res) => {
+  const session = sessions.get(req.params.id);
+  if (!session) {
+    res.sendStatus(404);
+    return;
+  }
+  res.json(session.screenIp ? await readWorkstationAudio(session.screenIp) : { managed: false });
 });
 app.post('/api/sessions/:id/voice', async (req, res) => {
   const session = sessions.get(req.params.id);
@@ -241,7 +389,8 @@ app.delete('/api/sessions/:id', async (req, res) => {
   await remove(req.params.id);
   res.sendStatus(204);
 });
-const wss = new WebSocketServer({ noServer: true, maxPayload: 8192 });
+// 3 秒 int16 PCM 候选的 base64 为 128000 字节，协议仍逐字段限制大小。
+const wss = new WebSocketServer({ noServer: true, maxPayload: 132 * 1024 });
 // 浏览器自动响应协议层 ping，失联网页不能永久占用会话名额。
 const awaitingPong = new WeakSet<WebSocket>();
 const heartbeat = setInterval(() => {

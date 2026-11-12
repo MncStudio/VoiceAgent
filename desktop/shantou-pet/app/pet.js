@@ -56,7 +56,8 @@ document.addEventListener('mouseleave', () => {
   }
 });
 stage.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || event.target.closest('.audio-status-icon, .audio-status-details'))
+    return;
   start = { x: event.screenX, y: event.screenY };
   moved = false;
   dragging = true;

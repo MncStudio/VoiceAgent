@@ -219,6 +219,33 @@ export function nextSegment(buffer: string, first: boolean) {
   const comma = Math.max(...['，', ',', '、'].map((c) => buffer.lastIndexOf(c, 59)));
   return buffer.slice(0, comma >= 10 ? comma + 1 : 60);
 }
+/** 按可朗读文本切段，同时保留原始文本坐标供播报进度和打断使用。 */
+export function nextSpeechSegment(buffer: string, first: boolean, final = false) {
+  let text = '';
+  let read = 0;
+  const citations: { offset: number; length: number }[] = [];
+  const citationTag = /<cite(?=[\s>])(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/cite\s*>/giu;
+  for (const citation of buffer.matchAll(citationTag)) {
+    text += buffer.slice(read, citation.index);
+    citations.push({ offset: text.length, length: citation[0].length });
+    read = citation.index + citation[0].length;
+  }
+  // SSE 可能在标签名、属性或内容中间切包，等后续数据补齐再继续切段。
+  const tail = buffer.slice(read);
+  const pending = tail.search(
+    final ? /<cite(?=[\s>]|$)/iu : /<cite(?=[\s>]|$)|<(?:c(?:i(?:t)?)?)?$/iu,
+  );
+  text += pending < 0 ? tail : tail.slice(0, pending);
+  const segment = nextSegment(text, first);
+  if (segment) {
+    const skipped = citations.reduce(
+      (length, citation) => length + (citation.offset <= segment.length ? citation.length : 0),
+      0,
+    );
+    return { text: segment, sourceLength: segment.length + skipped };
+  }
+  if (final && buffer) return { text, sourceLength: buffer.length };
+}
 export function isBackchannel(text: string) {
   return /^[嗯啊哦噢好对是的呀恩唔哈\s，。！？]*$/u.test(text);
 }

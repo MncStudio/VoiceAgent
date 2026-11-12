@@ -13,11 +13,12 @@ import { FunASR } from '../server/providers/local';
 import { DashScopeTTS } from '../server/providers/dashscope';
 import { SemanticPolicy } from '../server/semantic';
 import type { Providers, Transcript } from '../server/providers/types';
-import type { ServerEvent } from '../shared/protocol';
+import type { ServerEvent, Message } from '../shared/protocol';
 const active: Conversation[] = [];
 afterEach(() => {
   active.forEach((c) => c.close());
   active.length = 0;
+  vi.useRealTimers();
 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function harness(
@@ -496,7 +497,7 @@ describe('每次提问都要先唤醒（WAKE_REQUIRED）', () => {
     expect(signal?.aborted).toBe(false);
     expect(c.state).toBe('SPEAKING');
   });
-  it('回答中说唤醒词仍立即打断并应答；复核没通过直接待命', async () => {
+  it('回答中的噪声唤醒候选未通过 ASR 复核时，原回答继续播放', async () => {
     const { c, events } = harness(
       { wakeRequired: true, wakeAck: ['我在'] },
       {
@@ -510,9 +511,9 @@ describe('每次提问都要先唤醒（WAKE_REQUIRED）', () => {
     await wait(20);
     c.handle({ type: 'wake', source: 'kws' });
     await wait(20);
-    expect(events.some((e) => e.type === 'interrupted')).toBe(true);
+    expect(events.some((e) => e.type === 'interrupted')).toBe(false);
     await wait(2700);
-    expect(c.state).toBe('IDLE');
+    expect(c.state).toBe('SPEAKING');
     expect(events.filter((e) => e.type === 'state').at(-1)).toMatchObject({ followupUntil: 0 });
   });
 });
@@ -621,24 +622,50 @@ describe('回答中再次唤醒', () => {
     expect(h.c.state).toBe('SPEAKING');
     return { ...h, asked, contexts, aborted: () => !!signal?.aborted };
   };
-  it('本地唤醒一命中就立即停止回答，不等复核', async () => {
-    const { c, events, aborted } = await answering();
+  it('本地候选先复核，只有 ASR 确认唤醒后才停止原回答', async () => {
+    const { c, events, opened, aborted } = await answering();
     c.handle({ type: 'wake', source: 'kws' });
+    await wait(20);
+    expect(aborted()).toBe(false);
+    expect(events.some((e) => e.type === 'interrupted')).toBe(false);
+    expect(c.state).toBe('SPEAKING');
+    opened[0].result({ text: '你好超宝', final: true });
     await wait(20);
     expect(aborted()).toBe(true);
     expect(events.some((e) => e.type === 'interrupted')).toBe(true);
-    expect(c.state).toBe('CANDIDATE');
+    expect(c.state).toBe('LISTENING');
   });
-  it('复核没通过：回答已停，打开追问窗口可直接说话', async () => {
-    const { c, events } = await answering();
+  it('复核没通过：不停止回答，也不开追问窗口', async () => {
+    const { c, events, aborted } = await answering();
     c.handle({ type: 'wake', source: 'kws' });
     await wait(2700);
-    expect(c.state).toBe('IDLE');
+    expect(c.state).toBe('SPEAKING');
+    expect(aborted()).toBe(false);
     const last = events.filter((e) => e.type === 'state').at(-1);
-    expect(last).toMatchObject({ state: 'IDLE' });
-    expect((last as { followupUntil?: number }).followupUntil).toBeGreaterThan(Date.now());
+    expect(last).toMatchObject({ state: 'SPEAKING', followupUntil: 0 });
     expect(events.some((e) => e.type === 'ack')).toBe(false);
   });
+  it.each(['别说了', '暂停', '下一个'] as const)(
+    '“%s”端侧误报不停止，ASR 确认后才执行',
+    async (keyword) => {
+      const { c, opened, events, aborted } = await answering();
+      vi.useFakeTimers();
+      c.handle({ type: 'keyword', keyword });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(aborted()).toBe(false);
+      opened[0].result({ text: '旁边有人咳嗽', final: true });
+      await vi.advanceTimersByTimeAsync(2600);
+      expect(c.state).toBe('SPEAKING');
+      expect(aborted()).toBe(false);
+      expect(events.some((e) => e.type === 'interrupted')).toBe(false);
+      c.handle({ type: 'keyword', keyword });
+      await vi.advanceTimersByTimeAsync(20);
+      opened[1].result({ text: keyword, final: true });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(aborted()).toBe(true);
+      expect(events.some((e) => e.type === 'interrupted')).toBe(true);
+    },
+  );
   it('只说唤醒词：停止回答并应答，接着回答用户的新问题，不再回答之前的问题', async () => {
     const { c, events, opened, asked, contexts, aborted } = await answering();
     c.handle({ type: 'wake', source: 'kws' });
@@ -819,6 +846,16 @@ describe('没唤醒时打印听到的内容（WAKE_MISS_LOG）', () => {
     const line = log.mock.calls.map((a) => String(a[0])).find((m) => m.includes('未唤醒'));
     expect(line).toContain('待机时未唤醒，听到：“你好朝宝，几点了”');
     expect(line).toContain('端侧唤醒没命中');
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'heard',
+          final: true,
+          source: 'standby',
+          detail: expect.stringContaining('端侧唤醒未命中'),
+        }),
+      ]),
+    );
     log.mockRestore();
   });
   it('旁听期间端侧唤醒命中：旁听作废不写日志，按正常唤醒复核', async () => {
@@ -848,6 +885,156 @@ describe('没唤醒时打印听到的内容（WAKE_MISS_LOG）', () => {
     const line = log.mock.calls.map((a) => String(a[0])).find((m) => m.includes('未唤醒'));
     expect(line).toBe('[wake] 待机时未唤醒，听到：“今天吃什么”');
     log.mockRestore();
+  });
+});
+describe('现场近音与 ASR 待机兜底', () => {
+  const options = {
+    wakeWord: '你好小能',
+    wakeAliases: [
+      '你好小德',
+      '你好小头',
+      '你好小涛',
+      '你好小龙',
+      '你好小度',
+      '你好小哥',
+      '你好小农',
+      '你好小刀',
+      '你好小何',
+      '小能小能',
+      '小德小德',
+      '小头小头',
+      '小涛小涛',
+      '小龙小龙',
+      '小度小度',
+      '小哥小哥',
+      '小农小农',
+      '小刀小刀',
+      '小何小何',
+    ],
+    missLog: true,
+    asrWakeFallback: true,
+    wakeRequired: true,
+  };
+  it.each(['你好小能', ...options.wakeAliases])(
+    '没有 KWS 命中时，%s 的整句识别可唤醒；晚到的 KWS 不重复应答',
+    async (text) => {
+      vi.useFakeTimers();
+      const { c, opened, events } = harness(options);
+      c.handle({ type: 'vad', speaking: true, target: false });
+      await vi.advanceTimersByTimeAsync(10);
+      c.handle({ type: 'vad', speaking: false, target: false });
+      opened[0].result({ text, final: true });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(c.state).toBe('LISTENING');
+      expect(events.filter((e) => e.type === 'wake-confirmed')).toHaveLength(1);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'heard',
+            final: true,
+            detail: expect.stringContaining('兜底已唤醒'),
+          }),
+        ]),
+      );
+      c.handle({ type: 'wake', source: 'kws' });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(events.filter((e) => e.type === 'wake-confirmed')).toHaveLength(1);
+      expect(opened).toHaveLength(2);
+      expect(events.some((e) => e.type === 'delta')).toBe(false);
+    },
+  );
+  it.each([
+    '你好小王',
+    '你好小啊',
+    '你好小朋友',
+    '你好像',
+    '今天吃什么',
+    '他说你好小德没有反应',
+    '小头',
+    '小能',
+    '他说小能小能没有反应',
+    '你好',
+  ])('普通文字或转述“%s”不会兜底唤醒', async (text) => {
+    vi.useFakeTimers();
+    const { c, opened, events } = harness(options);
+    c.handle({ type: 'vad', speaking: true, target: false });
+    await vi.advanceTimersByTimeAsync(10);
+    opened[0].result({ text, final: true });
+    c.handle({ type: 'vad', speaking: false, target: false });
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(c.state).toBe('IDLE');
+    expect(events.some((e) => e.type === 'wake-confirmed' || e.type === 'delta')).toBe(false);
+  });
+  it('兜底保留唤醒词后面的整句问题，去掉别名后只回答一次', async () => {
+    vi.useFakeTimers();
+    const asked: Message[][] = [];
+    const { c, opened, events } = harness(options, {
+      async *chat(messages) {
+        asked.push(messages);
+        yield '可以查询集团业务。';
+      },
+    });
+    c.handle({ type: 'vad', speaking: true, target: false });
+    await vi.advanceTimersByTimeAsync(10);
+    c.handle({ type: 'vad', speaking: false, target: false });
+    opened[0].result({ text: '你好小头，请介绍陕投集团', final: true });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(asked).toHaveLength(1);
+    expect(asked[0].at(-1)?.content).toBe('请介绍陕投集团');
+    expect(events.filter((e) => e.type === 'wake-confirmed')).toHaveLength(1);
+  });
+  it('未结束的临时识别不自动唤醒，关闭兜底时仍然只记录', async () => {
+    vi.useFakeTimers();
+    for (const extra of [{ asrWakeFallback: false }, { asrWakeFallback: true }]) {
+      const { c, opened, events } = harness({ ...options, ...extra });
+      c.handle({ type: 'vad', speaking: true, target: false });
+      await vi.advanceTimersByTimeAsync(10);
+      opened[0].result({ text: '你好小德', final: !extra.asrWakeFallback });
+      c.handle({ type: 'vad', speaking: false, target: false });
+      await vi.advanceTimersByTimeAsync(1700);
+      expect(c.state).toBe('IDLE');
+      expect(events.some((e) => e.type === 'wake-confirmed')).toBe(false);
+    }
+  });
+  it('兜底已经开始回答后，晚到的同段 KWS 不会把新回答打断', async () => {
+    vi.useFakeTimers();
+    const { c, opened, events } = harness(options, {
+      async *chat(_messages, signal) {
+        yield '这是陕投集团的介绍。';
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true }),
+        );
+      },
+    });
+    c.handle({ type: 'vad', speaking: true, target: false });
+    await vi.advanceTimersByTimeAsync(10);
+    c.handle({ type: 'vad', speaking: false, target: false });
+    opened[0].result({ text: '你好小德，请介绍陕投集团', final: true });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(c.state).toBe('SPEAKING');
+    c.handle({ type: 'wake', source: 'kws' });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(c.state).toBe('SPEAKING');
+    expect(events.some((e) => e.type === 'interrupted')).toBe(false);
+  });
+  it('回答结束附近的播报回声不会在 ASR 延迟返回后重新唤醒', async () => {
+    vi.useFakeTimers();
+    const { c, opened, events } = harness(options, {
+      async *chat() {
+        yield '可以说你好小德来唤醒我。';
+      },
+    });
+    c.handle({ type: 'text', text: '如何唤醒你' });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(c.state).toBe('IDLE');
+    c.handle({ type: 'vad', speaking: true, target: false });
+    await vi.advanceTimersByTimeAsync(10);
+    c.handle({ type: 'vad', speaking: false, target: false });
+    // 识别结果已到达；最终收尾晚于保护时段，仍须按采集时的回声状态过滤。
+    await vi.advanceTimersByTimeAsync(700);
+    opened[0].result({ text: '你好小德', final: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(events.some((e) => e.type === 'wake-confirmed')).toBe(false);
   });
 });
 describe('多个唤醒词与近音写法（WAKE_WORD / WAKE_WORD_ALIASES）', () => {

@@ -7,6 +7,25 @@ import { CosyVoiceLocal } from '../server/providers/local';
 
 afterEach(() => vi.unstubAllGlobals());
 describe('现场 HTTP 语音接口', () => {
+  it('每次提交冻结语音片段编号，晚到的 HTTP 结果保留原编号', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ text: '一段话' })),
+    );
+    const result = vi.fn();
+    const stream = await new ParaformerHTTP('http://asr.test/transcribe').open(
+      result,
+      vi.fn(),
+      new AbortController().signal,
+    );
+    stream.write(Buffer.alloc(3200));
+    stream.finish('segment-A');
+    stream.write(Buffer.alloc(3200));
+    stream.finish('segment-B');
+    await vi.waitFor(() => expect(stream.pending).toBe(false));
+    expect(result.mock.calls.map(([r]) => r.utteranceId)).toEqual(['segment-A', 'segment-B']);
+    stream.close();
+  });
   it('按 VAD 分段上传真实 WAV，连续两段不重复、不丢字，提交后可取消', async () => {
     const bodies: FormData[] = [];
     vi.stubGlobal(

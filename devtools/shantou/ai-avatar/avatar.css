@@ -1,0 +1,170 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+html,
+body {
+  background: transparent;
+}
+body {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+}
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  isolation: isolate;
+}
+.robot {
+  width: 142px;
+  aspect-ratio: 142 / 134;
+  position: relative;
+  z-index: 1;
+}
+.robot > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+/* 图标独立定位，头像和底座保持原有布局。 */
+.audio-status {
+  position: absolute;
+  top: 62%;
+  right: 0;
+  z-index: 2;
+}
+.robot .audio-status-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.robot .audio-status-icon[hidden],
+.robot:not([data-state='ERROR']) [data-error-action] {
+  display: none;
+}
+.robot .audio-status-icon:focus-visible {
+  outline: 3px solid #aee9ff;
+  outline-offset: -5px;
+  border-radius: 16px;
+}
+[data-inlay] {
+  --inlay: #79eaff;
+  fill: none;
+  stroke: var(--inlay);
+  stroke-width: 6.5;
+  stroke-linecap: round;
+}
+[data-inlay] > path:not(.inlay-track) {
+  display: none;
+  filter: drop-shadow(0 0 3px var(--inlay));
+}
+[data-inlay='microphone'] {
+  stroke-width: 5.2;
+}
+[data-inlay='microphone'] > path:not(.inlay-track) {
+  filter: drop-shadow(0 0 1.6px var(--inlay));
+}
+[data-inlay] .inlay-track {
+  stroke: #0b367b;
+  stroke-width: 8;
+  opacity: 0.62;
+}
+[data-microphone='muted'] [data-inlay='microphone'],
+[data-speaker='muted'] [data-inlay='speaker'] {
+  --inlay: #ff4b5d;
+}
+[data-inlay] > path[data-when='muted'] {
+  stroke-width: 7.4;
+  filter: drop-shadow(0 0 3px #ff2547);
+}
+[data-microphone='blocked'] [data-inlay='microphone'],
+[data-speaker='blocked'] [data-inlay='speaker'] {
+  --inlay: #ff9a9e;
+}
+[data-microphone='unknown'] [data-inlay='microphone'],
+[data-speaker='unknown'] [data-inlay='speaker'] {
+  --inlay: #91add4;
+}
+[data-microphone='allowed'] [data-inlay='microphone'] [data-when='allowed'],
+[data-microphone='muted'] [data-inlay='microphone'] [data-when='muted'],
+[data-microphone='blocked'] [data-inlay='microphone'] [data-when='blocked'],
+[data-microphone='unknown'] [data-inlay='microphone'] [data-when='unknown'],
+[data-speaker='allowed']:not([data-state='SPEAKING']) [data-inlay='speaker'] [data-when='allowed'],
+[data-speaker='muted'] [data-inlay='speaker'] [data-when='muted'],
+[data-speaker='blocked'] [data-inlay='speaker'] [data-when='blocked'],
+[data-speaker='unknown'] [data-inlay='speaker'] [data-when='unknown'] {
+  display: inline;
+}
+[data-microphone] [data-bone='rightEar'] [data-show],
+[data-microphone]:not([data-microphone='allowed']) [data-effect='listen'],
+[data-microphone]:not([data-microphone='allowed']) [data-bone$='Ear'] [data-show],
+[data-speaker]:not([data-speaker='allowed']) [data-part='equalizer'] {
+  visibility: hidden;
+}
+[data-speaker='allowed'] [data-part='equalizer'] {
+  fill: #79eaff;
+  filter: drop-shadow(0 0 3px #79eaff);
+}
+.audio-status-details {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: min(196px, calc(100vw - 12px));
+  padding: 8px 10px;
+  border: 1px solid #b5c9d8;
+  border-radius: 8px;
+  background: #f8fcff;
+  color: #234357;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 3px 10px rgba(29, 62, 86, 0.2);
+  overflow-wrap: anywhere;
+}
+.audio-status-details p {
+  margin-top: 3px;
+  white-space: pre-line;
+}
+.baseWrap {
+  position: relative;
+  width: 200px;
+  margin-top: -26px;
+}
+#baseImg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#baseGlow {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 0;
+  height: 62px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(117, 170, 255, 0.52), transparent 70%);
+  filter: blur(10px);
+  opacity: 0.18;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+.baseWrap.awake #baseGlow {
+  opacity: 0.8;
+}
+@media (prefers-reduced-motion: reduce) {
+  #baseGlow {
+    transition: none;
+  }
+}

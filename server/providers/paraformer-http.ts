@@ -40,7 +40,7 @@ export class ParaformerHTTP implements ASRProvider {
         }
         chunks.push(Buffer.from(pcm));
       },
-      finish: () => {
+      finish: (utteranceId) => {
         if (closed || !size) return;
         const pcm = Buffer.concat(chunks, size);
         chunks = [];
@@ -61,7 +61,12 @@ export class ParaformerHTTP implements ASRProvider {
             const result = await response.json();
             if (typeof result.text !== 'string')
               throw new Error('Paraformer HTTP 返回格式异常，缺少 text。');
-            if (!closed && result.text.trim()) onResult({ text: result.text.trim(), final: true });
+            if (!closed && result.text.trim())
+              onResult({
+                text: result.text.trim(),
+                final: true,
+                ...(utteranceId ? { utteranceId } : {}),
+              });
           })
           .catch((error: unknown) => {
             if (!closed) {

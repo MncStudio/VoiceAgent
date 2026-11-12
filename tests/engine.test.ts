@@ -54,6 +54,256 @@ const flush = async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 describe('真实会话编排', () => {
+  it('增量引用不进入合成，文字和播报的原文坐标仍然一致', async () => {
+    const first =
+      '十加十等于二十<cite source="知识库:常见问题 > ' + '长'.repeat(65) + '">1</cite>。';
+    const second = '欢迎继续提问。';
+    let completeCitation!: () => void;
+    let completeAnswer!: () => void;
+    const citation = new Promise<void>((resolve) => {
+      completeCitation = resolve;
+    });
+    const answer = new Promise<void>((resolve) => {
+      completeAnswer = resolve;
+    });
+    const synth = vi.fn(async function* (_text: string) {
+      yield Buffer.alloc(960);
+    });
+    const { c, events } = harness(
+      {
+        async *chat() {
+          yield first.slice(0, first.indexOf('<') + 2);
+          yield first.slice(first.indexOf('<') + 2, -4);
+          await citation;
+          yield first.slice(-4);
+          await answer;
+          yield second;
+        },
+      },
+      true,
+      {},
+      { synth },
+    );
+
+    try {
+      c.handle({ type: 'text', text: '十加十等于多少？' });
+      await flush();
+      expect(synth).not.toHaveBeenCalled();
+      completeCitation();
+      await flush();
+      expect(synth.mock.calls.map(([text]) => text)).toEqual(['十加十等于二十。']);
+      expect(events.some((e) => e.type === 'done')).toBe(false);
+
+      completeAnswer();
+      await flush();
+      expect(synth.mock.calls.map(([text]) => text)).toEqual(['十加十等于二十。', second]);
+      expect(events.filter((e) => e.type === 'utterance').map((e) => [e.offset, e.text])).toEqual([
+        [0, first],
+        [first.length, second],
+      ]);
+      expect(
+        events
+          .filter((e) => e.type === 'delta')
+          .map((e) => e.text)
+          .join(''),
+      ).toBe(first + second);
+      expect(events.find((e) => e.type === 'done')).toMatchObject({ text: first + second });
+    } finally {
+      completeCitation();
+      completeAnswer();
+    }
+  });
+
+  it('跳过独立引用和末尾不完整的引用，同时继续朗读正文', async () => {
+    const text = '<cite>1</cite>。正文没有句号<cite source="未完成';
+    const synth = vi.fn(async function* (_text: string) {
+      yield Buffer.alloc(960);
+    });
+    const { c, events } = harness(
+      {
+        async *chat() {
+          yield text;
+        },
+      },
+      true,
+      {},
+      { synth },
+    );
+    c.handle({ type: 'text', text: '测试' });
+    await flush();
+    expect(synth.mock.calls.map(([part]) => part)).toEqual(['正文没有句号']);
+    expect(events.find((e) => e.type === 'done')).toMatchObject({ text });
+  });
+  it('噪声候选的 ASR 复核连接失败也不会停止正在播放的回答', async () => {
+    const { c, events } = harness(
+      {
+        async *chat(_messages, signal) {
+          yield '这是正在播放的回答。';
+          await new Promise<void>((resolve) =>
+            signal.addEventListener('abort', () => resolve(), { once: true }),
+          );
+        },
+      },
+      true,
+      { wakeRequired: true },
+      undefined,
+      {
+        async open() {
+          throw new Error('ASR temporarily unavailable');
+        },
+      },
+    );
+    c.handle({ type: 'text', text: '讲一个故事' });
+    await flush();
+    expect(c.state).toBe('SPEAKING');
+    c.handle({ type: 'wake', source: 'kws' });
+    await flush();
+    expect(c.state).toBe('SPEAKING');
+    expect(events.some((e) => e.type === 'interrupted' || e.type === 'error')).toBe(false);
+  });
+  it('唤醒后八秒再问问题仍进入问答，听题期间的噪声 KWS 不重建识别流', async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    const { c, result, events } = harness(
+      {
+        async *chat(messages) {
+          asked.push(messages.at(-1)!.content);
+          yield '十二。';
+        },
+      },
+      false,
+      { wakeRequired: true, listenMs: 15000 },
+    );
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(c.state).toBe('LISTENING');
+    c.handle({ type: 'wake', source: 'kws' });
+    await vi.advanceTimersByTimeAsync(20);
+    result({ text: '嗯', final: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asked).toEqual([]);
+    expect(c.state).toBe('LISTENING');
+    result({ text: '六加六等于多少', final: true });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(asked).toEqual(['六加六等于多少']);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'heard', detail: '已提交问答', text: '六加六等于多少' }),
+      ]),
+    );
+  });
+  it('慢速唤醒应答不消耗用户提问窗口，播完八秒后提问仍被接受', async () => {
+    vi.useFakeTimers();
+    let onResult!: (r: Transcript) => void;
+    let drains = 0;
+    const asked: string[] = [];
+    const p: Providers = {
+      demo: false,
+      asr: {
+        async open(result) {
+          onResult = result;
+          return { write() {}, finish() {}, close() {} };
+        },
+      },
+      llm: {
+        async *chat(messages) {
+          asked.push(messages.at(-1)!.content);
+          yield '十二。';
+        },
+      },
+      tts: {
+        async *synth() {
+          yield Buffer.alloc(960);
+        },
+      },
+    };
+    const c = new Conversation(
+      p,
+      () => {},
+      {
+        wakeWord: '你好小能',
+        followupMs: 8000,
+        wakeRequired: true,
+        wakeAck: ['慢速唤醒应答测试'],
+        listenMs: 15000,
+      },
+      {
+        async write() {},
+        async drain() {
+          if (drains++ === 0) await new Promise((r) => setTimeout(r, 18000));
+        },
+        clear() {},
+      },
+    );
+    active.push(c);
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(c.state).toBe('LISTENING');
+    await vi.advanceTimersByTimeAsync(10500);
+    expect(c.state).toBe('LISTENING');
+    onResult({ text: '六加六等于多少', final: true });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(asked).toEqual(['六加六等于多少']);
+  });
+  it('明确唤醒后的问题不被远场低声纹分数静默丢弃', async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    const { c, result } = harness(
+      {
+        async *chat(messages) {
+          asked.push(messages.at(-1)!.content);
+          yield '十二。';
+        },
+      },
+      false,
+      { wakeRequired: true, listenMs: 15000 },
+    );
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(20);
+    c.handle({
+      type: 'speaker',
+      locked: true,
+      match: false,
+      final: true,
+      score: 0.1,
+      speechMs: 2000,
+    });
+    result({ text: '六加六等于多少', final: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asked).toEqual(['六加六等于多少']);
+  });
+  it('无 VAD 和唤醒时也能手动识别最近音频，结果只进入排查记录', async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async () => Response.json({ text: '小声说话也能识别' }));
+    vi.stubGlobal('fetch', request);
+    const { c, events } = harness(
+      undefined,
+      false,
+      { wakeRequired: true },
+      undefined,
+      new ParaformerHTTP('http://asr.test/transcribe'),
+    );
+    c.ingest(Buffer.alloc(16000));
+    c.handle({ type: 'diagnose' });
+    c.handle({ type: 'diagnose' });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(request).toHaveBeenCalledOnce();
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'heard',
+          source: 'manual',
+          text: '小声说话也能识别',
+          final: true,
+          status: 'recognized',
+        }),
+      ]),
+    );
+    expect(events.some((e) => ['question', 'delta', 'done', 'transcript'].includes(e.type))).toBe(
+      false,
+    );
+    expect(c.state).toBe('IDLE');
+  });
   it('未唤醒日志兼容 HTTP ASR 分段，等待迟于 1.5 秒返回的识别结果', async () => {
     vi.useFakeTimers();
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});
@@ -84,6 +334,17 @@ describe('真实会话编排', () => {
       release(Response.json({ text: '今天吃什么' }));
       await vi.advanceTimersByTimeAsync(200);
       expect(log).toHaveBeenCalledWith('[wake] 待机时未唤醒，听到：“今天吃什么”');
+      expect(events).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'heard',
+            source: 'standby',
+            text: '今天吃什么',
+            final: true,
+            status: 'recognized',
+          }),
+        ]),
+      );
       expect(events.some((e) => ['question', 'delta', 'done', 'error'].includes(e.type))).toBe(
         false,
       );
@@ -92,11 +353,32 @@ describe('真实会话编排', () => {
       log.mockRestore();
     }
   });
+  it.each([
+    ['哎，喂，你好小能，十加十等于多少', true],
+    ['我知道了，你好小能，十加十等于多少', false],
+    ['哎，你好小朋友，十加十等于多少', false],
+  ])('待机兜底匹配 %s 时是否唤醒 %s', async (text, wakes) => {
+    vi.useFakeTimers();
+    const { c, events, result } = harness(undefined, false, {
+      wakeWord: '你好小能',
+      wakeRequired: true,
+      asrWakeFallback: true,
+    });
+    c.handle({ type: 'vad', speaking: true, target: false });
+    await vi.advanceTimersByTimeAsync(20);
+    c.handle({ type: 'vad', speaking: false, target: false });
+    result({ text, final: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(events.filter((e) => e.type === 'wake-confirmed')).toHaveLength(wakes ? 1 : 0);
+    expect(c.history.filter((m) => m.role === 'user').map((m) => m.content)).toEqual(
+      wakes ? ['十加十等于多少'] : [],
+    );
+  });
   it('HTTP ASR 等待现场请求时不误判唤醒失败，结果返回后沿用当前问答流程', async () => {
     vi.useFakeTimers();
     let release!: (response: Response) => void;
     const request = vi.fn(
-      () =>
+      (_url: unknown, _init?: RequestInit) =>
         new Promise<Response>((resolve) => {
           release = resolve;
         }),
@@ -115,6 +397,10 @@ describe('真实会话编排', () => {
     expect(request).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(3000);
     expect(c.state).toBe('CANDIDATE');
+    c.handle({ type: 'wake', source: 'kws' });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(false);
     release(Response.json({ text: '你好超宝，请介绍陕投集团。' }));
     await vi.advanceTimersByTimeAsync(500);
     expect(events.some((e) => e.type === 'wake-confirmed')).toBe(true);

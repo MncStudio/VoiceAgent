@@ -1,7 +1,9 @@
+import type { MicTestResult } from '../../shared/mic-test';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AssistantClient, type AppConfig } from './client';
 import { Avatar } from './Avatar';
+import { MicDiagnostics, type HeardEntry } from './MicDiagnostics';
 import type { AudioStatus } from './audio';
 import type { AssistantState, ServerEvent } from '../../shared/protocol';
 import './style.css';
@@ -92,6 +94,23 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
   );
 }
 function App() {
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [recording, setRecording] = useState<MicTestResult>();
+  const [diagnostics, setDiagnostics] = useState(true);
+  const [heard, setHeard] = useState<HeardEntry[]>([]);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState('');
+  const [inputGain, setInputGain] = useState<number>();
+  const deviceRef = useRef(deviceId);
+  const gainRef = useRef(inputGain);
+  gainRef.current = inputGain;
+  deviceRef.current = deviceId;
+  const refreshDevices = () => {
+    void navigator.mediaDevices
+      ?.enumerateDevices()
+      .then((items) => setDevices(items.filter((d) => d.kind === 'audioinput')))
+      .catch(() => {});
+  };
   const [config, setConfig] = useState<AppConfig>();
   const [state, setState] = useState<AssistantState>('IDLE');
   const [connected, setConnected] = useState(false),
@@ -123,6 +142,8 @@ function App() {
   configRef.current = config;
   voiceRef.current = voice;
   useEffect(() => {
+    refreshDevices();
+    navigator.mediaDevices?.addEventListener('devicechange', refreshDevices);
     fetch('/api/config')
       .then((r) => r.json())
       .then(setConfig)
@@ -130,6 +151,7 @@ function App() {
     const timer = setInterval(() => setNow(Date.now()), 100);
     return () => {
       unmounted.current = true;
+      navigator.mediaDevices?.removeEventListener('devicechange', refreshDevices);
       clearInterval(timer);
       void client.current?.close();
     };
@@ -138,6 +160,21 @@ function App() {
     list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' });
   }, [entries, partial]);
   const onEvent = (e: ServerEvent) => {
+    if (e.type === 'heard')
+      setHeard((items) => {
+        const previous = items.find((item) => item.id === e.id);
+        return [
+          ...items.filter((item) => item.id !== e.id),
+          {
+            ...previous,
+            ...e,
+            at: previous?.at ?? Date.now(),
+            updatedAt: Date.now(),
+            startedAt: e.startedAt ?? previous?.startedAt ?? Date.now(),
+            endedAt: e.endedAt ?? previous?.endedAt ?? (e.final ? Date.now() : undefined),
+          },
+        ].slice(-200);
+      });
     if (e.type === 'state') {
       setState(e.state);
       setFollowup(e.followupUntil ?? 0);
@@ -175,6 +212,13 @@ function App() {
   const recover = async () => {
     if (recovering.current || unmounted.current) return;
     recovering.current = true;
+    setHeard((items) =>
+      items.map((item) =>
+        item.final
+          ? item
+          : { ...item, final: true, status: 'cancelled', detail: '连接中断，识别已取消' },
+      ),
+    );
     const old = client.current;
     client.current = undefined;
     setConnected(false);
@@ -186,7 +230,9 @@ function App() {
       const next = new AssistantClient(onEvent, setAudio, setLevel, () => void recover());
       try {
         await next.connect();
-        if (voiceRef.current && configRef.current) await next.enableVoice(configRef.current);
+        if (voiceRef.current && configRef.current)
+          await next.enableVoice(configRef.current, deviceRef.current);
+        if (gainRef.current !== undefined) next.setInputGain(gainRef.current);
         client.current = next;
         setConnected(true);
         setError('');
@@ -212,6 +258,13 @@ function App() {
     setError('');
     try {
       if (voice) {
+        setHeard((items) =>
+          items.map((item) =>
+            item.final
+              ? item
+              : { ...item, final: true, status: 'cancelled', detail: '麦克风已断开' },
+          ),
+        );
         await client.current?.close();
         client.current = undefined;
         setConnected(false);
@@ -220,7 +273,9 @@ function App() {
         setState('IDLE');
       } else {
         const c = await ensure();
-        await c.enableVoice(config);
+        await c.enableVoice(config, deviceId);
+        if (inputGain !== undefined) c.setInputGain(inputGain);
+        refreshDevices();
         setVoice(true);
         setNotice(`麦克风已连接。说“${config.wakeWord}”，也可以点击下方按钮开始。`);
       }
@@ -264,6 +319,7 @@ function App() {
   const lastAssistant = [...entries].reverse().find((e) => e.role === 'assistant');
   const wakeWord = config?.wakeWord ?? '你好超宝';
   const headline =
+    (audio?.inputBlocked && state === 'LISTENING' ? '应答播放中，稍后请说' : '') ||
     headlines[state] ||
     (state === 'SPEAKING'
       ? '正在为你解答'
@@ -290,7 +346,7 @@ function App() {
   const ring = 2 * Math.PI * 54;
   return (
     <div
-      className={`app state-${state.toLowerCase()} ${historyOpen ? 'history-open' : ''}`}
+      className={`app state-${state.toLowerCase()} ${historyOpen ? 'history-open' : ''} ${diagnostics ? 'with-diagnostics' : ''}`}
       style={{ '--level': Math.min(1, micLevel).toFixed(3) } as React.CSSProperties}
     >
       <header className="topbar">
@@ -316,6 +372,16 @@ function App() {
         </div>
         <div className="topbar-actions">
           <button
+            className="diagnostics-toggle"
+            aria-pressed={diagnostics}
+            onClick={() => {
+              setDiagnostics((v) => !v);
+              refreshDevices();
+            }}
+          >
+            收音排查
+          </button>
+          <button
             className="icon-button history-toggle"
             aria-label="对话记录"
             aria-pressed={historyOpen}
@@ -329,6 +395,49 @@ function App() {
           </button>
         </div>
       </header>
+      {diagnostics && (
+        <MicDiagnostics
+          audio={audio}
+          config={config}
+          voice={voice}
+          devices={devices}
+          deviceId={deviceId}
+          onDevice={setDeviceId}
+          gain={inputGain ?? audio?.gain ?? config?.microphone?.gain ?? 1}
+          onGain={(value) => {
+            setInputGain(value);
+            client.current?.setInputGain(value);
+          }}
+          entries={heard}
+          onClear={() => {
+            setHeard([]);
+            setRecording(undefined);
+          }}
+          onRefresh={refreshDevices}
+          onConnect={() => void connectVoice()}
+          busy={busy}
+          onSample={() => client.current?.send({ type: 'diagnose' })}
+          recording={recording}
+          recordingBusy={recordingBusy}
+          canRecord={state === 'IDLE' && !audio?.inputBlocked}
+          onRecord={() => {
+            const current = client.current;
+            if (!current || recordingBusy) return;
+            setRecordingBusy(true);
+            setRecording(undefined);
+            setError('');
+            setNotice('开始录音：请正常说话，8 秒后自动结束，随后对比三路识别。');
+            void current
+              .compareMicrophone()
+              .then((result) => {
+                setRecording(result);
+                setNotice('三路识别完成，可试听、下载音频或导出文字记录。');
+              })
+              .catch((e) => setError(e instanceof Error ? e.message : '录音对比失败'))
+              .finally(() => setRecordingBusy(false));
+          }}
+        />
+      )}
       <main className="layout">
         <section className="stage" aria-label="语音对话">
           <div className="visual">
@@ -342,7 +451,7 @@ function App() {
           <div className="caption">
             <span className="state-chip">
               <i />
-              {labels[state]}
+              {audio?.inputBlocked && state === 'LISTENING' ? '应答播放中' : labels[state]}
             </span>
             <h1>{headline}</h1>
             <p className={`live-text ${partial ? 'is-partial' : ''}`} aria-live="polite">

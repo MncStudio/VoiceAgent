@@ -2,9 +2,11 @@
 const base = (self.name || '').replace(/\/+$/, '');
 let spotter,
   stream,
+  epoch = 0,
   ready = false;
 self.onmessage = async ({ data }) => {
   if (data.type === 'init') {
+    epoch = data.epoch ?? 0;
     try {
       importScripts(
         `${base}/models/kws/sherpa-onnx-kws.js`,
@@ -56,6 +58,10 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: 'error', message: String(error) });
     }
   }
+  if (data.type === 'reset') {
+    epoch = data.epoch ?? epoch + 1;
+    if (ready) spotter.reset(stream);
+  }
   if (data.type === 'audio' && ready) {
     try {
       stream.acceptWaveform(16000, data.pcm);
@@ -63,7 +69,7 @@ self.onmessage = async ({ data }) => {
         spotter.decode(stream);
         const result = spotter.getResult(stream);
         if (result.keyword) {
-          self.postMessage({ type: 'keyword', keyword: result.keyword });
+          self.postMessage({ type: 'keyword', keyword: result.keyword, epoch });
           spotter.reset(stream);
         }
       }

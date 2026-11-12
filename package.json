@@ -23,7 +23,8 @@
     "build:sdk": "vite build --config vite.sdk.config.ts && node -e \"require('node:fs').copyFileSync('sdk/chaobao-sdk.d.ts','dist/sdk/chaobao-sdk.d.ts')\"",
     "desktop:install": "npm --prefix desktop/shantou-pet ci",
     "desktop:dev": "npm --prefix desktop/shantou-pet start",
-    "desktop:build:win": "npm --prefix desktop/shantou-pet run build:win"
+    "desktop:build:win": "npm --prefix desktop/shantou-pet run build:win",
+    "test:audio-browser": "node scripts/check-browser-audio.mjs"
   },
   "dependencies": {
     "@livekit/rtc-node": "^0.13.0",

@@ -1,10 +1,6 @@
-import {
-  Room,
-  RoomEvent,
-  Track,
-  createLocalAudioTrack,
-  type LocalAudioTrack,
-} from 'livekit-client';
+import type { MicrophoneAccess, PlaybackAccess, WorkstationAudioStatus } from '../../shared/audio-access';
+import type { MicTestResult } from '../../shared/mic-test';
+import { Room, RoomEvent, Track, createLocalAudioTrack, LocalAudioTrack } from 'livekit-client';
 import type { ClientEvent, ServerEvent } from '../../shared/protocol';
 import { MicrophonePipeline, type AudioStatus } from './audio';
 import { serviceUrl, socketUrl } from './endpoint';
@@ -25,20 +21,40 @@ export type AppConfig = {
   turnModel: string;
   speculative: boolean;
   speakerThreshold?: number;
+  speakerFocus?: boolean;
+  speakerFocusMode?: 'strict' | 'balanced';
   /** tokens：唤醒词的拼音 token 序列（每个元素一种读法），由服务端按 WAKE_WORD 生成。 */
   kws?: { threshold: number; boost: number; denoise: boolean; tokens?: string[] };
   assets: { kws: boolean; vad: boolean; speaker: boolean };
+  microphone?: {
+    gain: number;
+    noiseSuppression: boolean;
+    autoGainControl?: boolean;
+    vadPositive: number;
+    vadNegative: number;
+    minSpeechMs?: number;
+    redemptionMs?: number;
+  };
+  wakeMissLog?: boolean;
+  wakeAsrFallback?: boolean;
+  wakeAliases?: string[];
+  wakeListenMs?: number;
+  playbackInputGuard?: boolean;
+  playbackWakeInterrupt?: boolean;
+  playbackInputTailMs?: number;
 };
 export class AssistantClient {
   private id?: string;
   private ws?: WebSocket;
   private room?: Room;
   private mic?: LocalAudioTrack;
+  private publishedMic?: LocalAudioTrack;
   private pipeline?: MicrophonePipeline;
   private elements = new Set<HTMLMediaElement>();
   private context?: AudioContext;
   private analyser?: AnalyserNode;
   private volume = 1;
+  private ducked = false;
   private closed = false;
   private heard = 0;
   private activeTurn?: string;
@@ -55,6 +71,8 @@ export class AssistantClient {
   private stopped = false;
   private responseTurn?: string;
   private stoppedTurns = new Set<string>();
+  private inputBlocked = false;
+  private wakeDetectionOnly = false;
   constructor(
     private onEvent: (e: ServerEvent) => void,
     private onAudio: (s: AudioStatus) => void,
@@ -62,6 +80,8 @@ export class AssistantClient {
     /** 控制连接或语音连接意外断开时回调，由界面负责自动重连。 */
     private onLost: () => void = () => {},
     private external = false,
+    private screenAvatar = false,
+    private onAccess: (state: { microphone?: MicrophoneAccess; playback?: PlaybackAccess }) => void = () => {},
   ) {}
   /** 正在（或即将）播报的句子里是否包含该词，用于识别命令词 / 唤醒词的回声误触发。 */
   private echoing(word: string) {
@@ -74,7 +94,10 @@ export class AssistantClient {
     const response = await fetch(serviceUrl('/api/sessions'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ external: this.external }),
+      body: JSON.stringify({
+        external: this.external,
+        ...(this.screenAvatar ? { screenAvatar: true } : {}),
+      }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? '无法建立会话');
@@ -82,21 +105,31 @@ export class AssistantClient {
     this.ws = new WebSocket(socketUrl(`/control?session=${this.id}`));
     this.ws.onmessage = ({ data }) => {
       const event = JSON.parse(data) as ServerEvent;
+      if (event.type === 'input-gate') {
+        this.inputBlocked = event.active;
+        this.wakeDetectionOnly = event.active && !!event.wakeAllowed;
+        this.pipeline?.setInputBlocked(event.active, this.wakeDetectionOnly);
+      }
       if ('turnId' in event && event.turnId && this.stoppedTurns.has(event.turnId)) {
         if (event.type === 'interrupted') this.onEvent(event);
         return;
       }
       if (event.type === 'question' || event.type === 'delta') this.responseTurn = event.turnId;
       if (event.type === 'state') this.state = event.state;
-      if (event.type === 'duck') this.setVolume(event.active ? 0.2 : 1);
+      if (event.type === 'duck') {
+        this.ducked = event.active;
+        this.setVolume(event.active ? 0.2 : 1);
+      }
       if (event.type === 'wake-confirmed') {
-        void this.pipeline?.confirmWake();
+        void this.pipeline?.confirmWake(event.wakeId, event.audio, event.sampleQuality);
         if (event.chime) this.chime();
       }
+      if (event.type === 'speaker-enroll')
+        void this.pipeline?.enrollSpeaker(event.wakeId, event.utteranceId);
       if (event.type === 'ack') {
         // 打断后播放处于静音状态，应答前恢复音量。
         this.stopped = false;
-        this.setVolume(1);
+        this.setVolume(this.ducked ? 0.2 : 1);
       }
       if (event.type === 'interrupted') {
         this.stopPlayback();
@@ -109,7 +142,7 @@ export class AssistantClient {
           this.activeTurn = event.turnId;
         }
         this.stopped = false;
-        this.setVolume(1);
+        this.setVolume(this.ducked ? 0.2 : 1);
         const previous = this.utterances.at(-1);
         this.utterances.push({
           text: event.text,
@@ -218,22 +251,48 @@ export class AssistantClient {
       e.volume = 0;
     });
   }
-  async enableVoice(config: AppConfig) {
-    if (!navigator.mediaDevices?.getUserMedia)
+  async workstationAudioStatus(signal?: AbortSignal): Promise<WorkstationAudioStatus> {
+    const response = await fetch(serviceUrl(`/api/sessions/${this.id}/audio-status`), { signal });
+    if (!response.ok) throw new Error('工作站音频状态查询失败');
+    return response.json();
+  }
+  async enableVoice(config: AppConfig, deviceId?: string) {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.onAccess({ microphone: 'unavailable' });
       throw new Error('麦克风需要 localhost 或 HTTPS，请使用 Chrome / Edge。');
+    }
     try {
       this.mic = await createLocalAudioTrack({
         echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        noiseSuppression: config.microphone?.noiseSuppression ?? true,
+        autoGainControl: config.microphone?.autoGainControl ?? true,
         channelCount: 1,
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      }).catch((error) => {
+        this.onAccess({ microphone: error?.name === 'NotAllowedError' || error?.name === 'SecurityError'
+          ? 'blocked'
+          : 'unavailable' });
+        throw error;
       });
+      this.onAccess({ microphone: 'allowed' });
+      const micTrack = this.mic.mediaStreamTrack;
+      micTrack.addEventListener('ended', () => {
+        if (this.mic?.mediaStreamTrack === micTrack) this.onAccess({ microphone: 'unavailable' });
+      }, { once: true });
       const response = await fetch(serviceUrl(`/api/sessions/${this.id}/voice`), {
         method: 'POST',
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      this.room = new Room({ adaptiveStream: false, dynacast: false });
+      const room = new Room({ adaptiveStream: false, dynacast: false });
+      this.room = room;
+      const playback = (status: PlaybackAccess) => {
+        if (this.room === room && !this.disabling) this.onAccess({ playback: status });
+      };
+      room.on(RoomEvent.AudioPlaybackStatusChanged, (allowed) => {
+        if (!allowed) playback('blocked');
+        else if ([...this.elements].some((element) => !element.paused)) playback('allowed');
+      });
       this.context = new AudioContext();
       await this.context.resume();
       this.room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
@@ -244,11 +303,16 @@ export class AssistantClient {
         element.volume = this.volume;
         document.body.appendChild(element);
         this.elements.add(element);
-        void element.play().catch(() =>
-          this.onEvent({
-            type: 'error',
-            message: '浏览器阻止自动播放，请点击页面后重新连接语音。',
-          }),
+        element.addEventListener('playing', () => playback('allowed'));
+        void element.play().then(
+          () => playback('allowed'),
+          (error) => {
+            if (this.room !== room || this.disabling) return;
+            if (error?.name === 'NotAllowedError') {
+              playback('blocked');
+              this.onEvent({ type: 'error', message: '浏览器阻止自动播放，请点击页面后重新连接语音。' });
+            } else playback('unknown');
+          },
         );
         const source = this.context!.createMediaStreamSource(
           new MediaStream([track.mediaStreamTrack]),
@@ -262,37 +326,83 @@ export class AssistantClient {
       });
       await this.room.connect(data.url, data.token);
       await this.room.startAudio();
-      await this.room.localParticipant.publishTrack(this.mic);
       this.pipeline = new MicrophonePipeline(
         (e) => this.send(e),
         this.onAudio,
         () => {
-          // 回答中再次唤醒：本地立即静音，不等服务端往返；服务端同时停止回答。
-          if (this.state === 'SPEAKING' || this.state === 'THINKING') this.stopPlayback();
-          else this.setVolume(0.2);
-          this.onEvent({ type: 'state', state: 'CANDIDATE' });
+          // 正在回答或聆听时不因本地候选静音/切状态，等待服务端 ASR 确认。
+          if (this.state === 'IDLE') this.onEvent({ type: 'state', state: 'CANDIDATE' });
         },
         () => this.stopPlayback(),
         {
           allowCommand: (keyword) =>
             (this.state === 'SPEAKING' || this.state === 'THINKING') && !this.echoing(keyword),
-          allowWake: () => !this.echoing(config.wakeWord),
+          allowWake: () =>
+            this.state !== 'LISTENING' &&
+            ![config.wakeWord, ...(config.wakeAliases ?? [])].some((word) => this.echoing(word)),
           wakeWord: config.wakeWord,
           speakerThreshold: config.speakerThreshold ?? 0.5,
+          speakerFocus: config.speakerFocus,
+          speakerFocusMode: config.speakerFocusMode,
           kws: config.kws ?? { threshold: 0.15, boost: 2, denoise: true },
+          microphone: config.microphone,
         },
       );
-      await this.pipeline.start(new MediaStream([this.mic.mediaStreamTrack]), config.assets);
+      this.pipeline.setInputBlocked(this.inputBlocked, this.wakeDetectionOnly);
+      const processed = await this.pipeline.start(
+        new MediaStream([this.mic.mediaStreamTrack]),
+        config.assets,
+      );
+      this.publishedMic = new LocalAudioTrack(processed.getAudioTracks()[0], undefined, true);
+      await this.room.localParticipant.publishTrack(this.publishedMic, {
+        source: Track.Source.Microphone,
+        forceStereo: false,
+      });
     } catch (error) {
       await this.disableVoice();
       throw error;
     }
   }
   private disabling = false;
+  async compareMicrophone(durationMs = 8000): Promise<MicTestResult> {
+    if (!this.id || !this.pipeline || this.state !== 'IDLE' || this.inputBlocked)
+      throw new Error('请连接麦克风，并等待回到待命后再开始录音');
+    const pipeline = this.pipeline;
+    const root = serviceUrl(`/api/sessions/${this.id}/mic-test`);
+    const start = await fetch(root + '/start', { method: 'POST' });
+    const recording = await start.json();
+    if (!start.ok) throw new Error(recording.error ?? '无法开始录音');
+    try {
+      const samples = await pipeline.captureRecording(durationMs);
+      // 现场部分浏览器没有 AbortSignal.timeout，使用基础 AbortController 保持兼容。
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), 40000);
+      try {
+        const response = await fetch(root + '/finish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: recording.id, ...samples }),
+          signal: abort.signal,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? '录音对比失败');
+        return result as MicTestResult;
+      } finally {
+        clearTimeout(timer);
+      }
+    } finally {
+      await fetch(root, { method: 'DELETE' }).catch(() => {});
+    }
+  }
+  setInputGain(gain: number) {
+    this.pipeline?.setGain(gain);
+  }
   private async disableVoice() {
     this.disabling = true;
     await this.pipeline?.close();
     this.pipeline = undefined;
+    this.publishedMic?.stop();
+    this.publishedMic = undefined;
     this.mic?.stop();
     this.mic = undefined;
     await this.room?.disconnect();
