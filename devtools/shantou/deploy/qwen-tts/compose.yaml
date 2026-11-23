@@ -1,0 +1,20 @@
+services:
+  qwen-tts:
+    image: jiashidun/qwen-tts:20261120-stage
+    container_name: jiashidun-qwen-tts
+    restart: unless-stopped
+    gpus: all
+    cpus: 8
+    shm_size: 2g
+    ports:
+      - "192.168.112.22:50013:50013"
+    volumes:
+      - ./model:/model:ro
+      - ./:/work
+    command: ["-u", "/work/server.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50013/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 180s

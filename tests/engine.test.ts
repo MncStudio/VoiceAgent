@@ -1,9 +1,12 @@
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Conversation } from '../server/engine';
 import type { Providers, Transcript } from '../server/providers/types';
 import type { ServerEvent } from '../shared/protocol';
 import { SemanticPolicy } from '../server/semantic';
 import { ParaformerHTTP } from '../server/providers/paraformer-http';
+import { createVoicePointTrigger } from '../server/voice-point-rules';
 const active: Conversation[] = [];
 afterEach(() => {
   active.forEach((c) => c.close());
@@ -54,6 +57,222 @@ const flush = async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 describe('真实会话编排', () => {
+  it('说话时显示 HTTP 临时字幕，句末才提交正式识别结果', async () => {
+    const trigger = vi.fn();
+    const request = vi.fn(async () =>
+      Response.json({ text: request.mock.calls.length === 1 ? '介绍一下' : '介绍一下集团' }),
+    );
+    vi.stubGlobal('fetch', request);
+    const { c, events } = harness(undefined, false, { onVoiceQuestion: trigger }, undefined,
+      new ParaformerHTTP('http://asr.test/transcribe', true),
+    );
+    c.handle({ type: 'wake', source: 'button' });
+    await flush();
+    c.handle({ type: 'vad', speaking: true, target: false });
+    c.ingest(Buffer.alloc(25600));
+    await vi.waitFor(() => expect(events).toContainEqual({
+      type: 'transcript', text: '介绍一下', final: false,
+    }));
+    expect(trigger).not.toHaveBeenCalled();
+    expect(c.history).toHaveLength(0);
+    c.handle({ type: 'vad', speaking: false, target: false });
+    await vi.waitFor(() => expect(events).toContainEqual({
+      type: 'transcript', text: '介绍一下集团', final: true,
+    }));
+    expect(trigger).toHaveBeenCalledExactlyOnceWith('介绍一下集团', expect.any(Function));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('语音问题命中规则后发出 UDP 并继续回答，临时转写和文字输入不发包', async () => {
+    const receiver = createSocket('udp4');
+    receiver.bind(0, '127.0.0.1');
+    await once(receiver, 'listening');
+    const packets: string[] = [];
+    receiver.on('message', (packet) => packets.push(packet.toString('ascii')));
+    try {
+      const trigger = createVoicePointTrigger(
+        [{ title: '人力资源', keywords: ['人力资源'], point: 101 }],
+        { host: '127.0.0.1', port: receiver.address().port, payload: '{point}' },
+      );
+      const onVoiceQuestion = vi.fn<NonNullable<ConstructorParameters<typeof Conversation>[2]['onVoiceQuestion']>>(
+        (text, report) => trigger(text, undefined, report),
+      );
+      const { c, result, events } = harness(undefined, false, { onVoiceQuestion });
+      c.handle({ type: 'text', text: '介绍人力资源' });
+      await flush();
+      expect(onVoiceQuestion).not.toHaveBeenCalled();
+      c.handle({ type: 'wake', source: 'button' });
+      await flush();
+      c.handle({ type: 'vad', speaking: true, target: false });
+      result({ text: '人力资源', final: false });
+      expect(onVoiceQuestion).not.toHaveBeenCalled();
+      events.length = 0;
+      const received = once(receiver, 'message', { signal: AbortSignal.timeout(2000) });
+      result({ text: '介绍人力资源', final: true });
+      c.handle({ type: 'vad', speaking: false, target: false });
+      await received;
+      await flush();
+      expect(onVoiceQuestion).toHaveBeenCalledExactlyOnceWith('介绍人力资源', expect.any(Function));
+      expect(packets).toEqual(['101']);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'voice-point', status: 'sent' }));
+      expect(events.find((event) => event.type === 'done')).toMatchObject({ text: '你好。' });
+    } finally {
+      receiver.close();
+    }
+  });
+
+  it('中控在持续收音时结束提问，收齐批量识别后只回答一次', async () => {
+    vi.useFakeTimers();
+    let pending = false;
+    let armed = false;
+    const chat = vi.fn(async function* () { yield '我是数字人。'; });
+    const { c, events, result } = harness({ chat }, false, {}, undefined, {
+      async open(onResult) {
+        const finish = () => {
+          if (!armed) return;
+          pending = true;
+          setTimeout(() => { onResult({ text: '你是谁？', final: true }); pending = false; }, 300);
+        };
+        return { batch: true, get pending() { return pending; }, write() {}, finish, close() {} };
+      },
+    });
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(0);
+    c.handle({ type: 'vad', speaking: true, target: false });
+    result({ text: '你是', final: false });
+    // 模拟 HTTP ASR，人工结束提问时仍在收音且请求尚未返回。
+    armed = true;
+    c.handle({ type: 'finish-question' });
+    expect(c.state).toBe('THINKING');
+    c.handle({ type: 'vad', speaking: true, target: false });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(c.history.find(m => m.role === 'user')?.content).toBe('你是谁？');
+    expect(events.filter(e => e.type === 'done')).toHaveLength(1);
+  });
+
+  it('手动提交尚无识别文字时不生成问题，思考中点击停止仍保留问题', async () => {
+    vi.useFakeTimers();
+    const chat = vi.fn(async function* () { yield '回答'; });
+    const { c, result } = harness({ chat });
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(0);
+    c.handle({ type: 'finish-question' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(c.state).toBe('IDLE');
+    expect(chat).not.toHaveBeenCalled();
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(0);
+    c.handle({ type: 'vad', speaking: true, target: false });
+    result({ text: '介绍一下集团', final: false });
+    c.handle({ type: 'finish-question' });
+    c.handle({ type: 'interrupt', reason: 'stop' });
+    expect(c.state).toBe('THINKING');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('首段很短而后段很长时，整轮共用缓冲并保持原文坐标', async () => {
+    vi.useFakeTimers();
+    const first = '集团以能源产业为核心。';
+    const second = '长'.repeat(32) + '。';
+    let finish!: () => void;
+    const tail = new Promise<void>((resolve) => { finish = resolve; });
+    const { c, events } = harness(
+      { async *chat() { yield first + second; } },
+      true,
+      { longTtsPrebuffer: true },
+      { async *synth(text) {
+        yield Buffer.alloc(480);
+        if (text === second) await tail;
+      } },
+    );
+    try {
+      c.handle({ type: 'text', text: '集团业务' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.some((e) => e.type === 'utterance')).toBe(false);
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(events.some((e) => e.type === 'utterance')).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(events.filter((e) => e.type === 'utterance').map((e) => e.offset))
+        .toEqual([0, first.length]);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.some((e) => e.type === 'done')).toBe(true);
+    } finally {
+      finish();
+    }
+  });
+
+  it('提问后先说请稍等，再播回答，打断时取消等待提示', async () => {
+    vi.useFakeTimers();
+    const { c, events } = harness(undefined, true, { thinkingAck: '请稍等。', wakeAckDelayMs: 100 });
+    c.handle({ type: 'text', text: '介绍集团' });
+    await vi.advanceTimersByTimeAsync(130);
+    const ack = events.findIndex((e) => e.type === 'ack' && e.text === '请稍等。');
+    const answer = events.findIndex((e) => e.type === 'utterance');
+    expect(ack).toBeGreaterThan(-1);
+    expect(answer).toBeGreaterThan(ack);
+    events.length = 0;
+    c.handle({ type: 'text', text: '再介绍一下' });
+    await vi.advanceTimersByTimeAsync(0);
+    c.handle({ type: 'interrupt', reason: 'stop' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(events.some((e) => e.type === 'ack' || e.type === 'utterance')).toBe(false);
+  });
+
+  it.each([
+    ['短答', '十加十等于二十。', 480, 0, true],
+    ['长答等满三秒', '长'.repeat(30) + '。', 480, 3000, false],
+    ['长答缓冲满', '长'.repeat(30) + '。', 172800, 0, true],
+  ] as const)('%s按对应的启动条件播报', async (_name, text, bytes, delay, immediate) => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const tail = new Promise<void>((resolve) => { finish = resolve; });
+    const { c, events } = harness(
+      { async *chat() { yield text; } },
+      true,
+      { longTtsPrebuffer: true },
+      { async *synth() { yield Buffer.alloc(bytes); await tail; } },
+    );
+    try {
+      c.handle({ type: 'text', text: '测试' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.some((event) => event.type === 'utterance')).toBe(immediate);
+      if (delay) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(events.some((event) => event.type === 'utterance')).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(events.some((event) => event.type === 'utterance')).toBe(true);
+    } finally {
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+  });
+
+  it('长段合成完立即播，缓冲时打断则丢弃旧音频', async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const tail = new Promise<void>((resolve) => { finish = resolve; });
+    let count = 0;
+    const { c, events } = harness(
+      { async *chat() { yield '长'.repeat(30) + '。'; } },
+      true,
+      { longTtsPrebuffer: true },
+      { async *synth() { yield Buffer.alloc(480); if (count++ === 0) await tail; } },
+    );
+    c.handle({ type: 'text', text: '第一轮' });
+    await vi.advanceTimersByTimeAsync(0);
+    c.handle({ type: 'interrupt', reason: 'wake' });
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(events.some((event) => event.type === 'utterance')).toBe(false);
+    c.handle({ type: 'text', text: '第二轮' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.filter((event) => event.type === 'utterance')).toHaveLength(1);
+  });
+
   it('增量引用不进入合成，文字和播报的原文坐标仍然一致', async () => {
     const first =
       '十加十等于二十<cite source="知识库:常见问题 > ' + '长'.repeat(65) + '">1</cite>。';

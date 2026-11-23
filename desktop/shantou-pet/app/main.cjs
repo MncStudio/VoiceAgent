@@ -19,12 +19,13 @@ if (!app.isPackaged && process.env.SHANTOU_PET_DATA_DIR)
 const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
 let pet, preferences, tray, bridge, settings, settingsFile, saveTimer, drag, permissionPrompt;
+let lastInteraction;
 let quitting = false,
   voice = false,
   microphoneAllowed = false;
 const size = () => ({
-  width: Math.round(260 * settings.scale),
-  height: Math.round(300 * settings.scale),
+  width: Math.round(760 * settings.scale),
+  height: Math.round(270 * settings.scale),
 });
 const persist = () => writeSettings(settingsFile, settings);
 function isLocal(event, target) {
@@ -66,6 +67,36 @@ function showPet() {
 function voiceCommand(command) {
   pet?.webContents.send('pet:voice-command', command);
 }
+const interactionStatuses = new Map([
+  ['disabled', '当前语音服务未启用切屏规则'],
+  ['no-match', '没有匹配当前展位的指令'],
+  ['negated', '识别到否定指令，未发送'],
+  ['ambiguous', '匹配多个指令，未发送'],
+  ['sending', '正在发送'],
+  ['sent', 'UDP 已发出，等待大屏端确认'],
+  ['failed', '发送失败'],
+]);
+function showLastInteraction() {
+  let detail = '还没有已提交的语音问题。';
+  if (lastInteraction) {
+    const { text, screenIp, status, matches, error, at } = lastInteraction;
+    detail = [
+      '时间  ' + new Date(at).toLocaleString('zh-CN'),
+      '识别文字  ' + text,
+      '当前展位 IP  ' + (screenIp || '未识别'),
+      '匹配指令  ' + (matches.join('、') || '无'),
+      'UDP 状态  ' + (interactionStatuses.get(status) || '暂无服务端反馈'),
+      error ? '发送错误  ' + error : '',
+    ].filter(Boolean).join('\n\n');
+  }
+  void dialog.showMessageBox({
+    type: 'info',
+    title: '查看最近一次交互',
+    message: '最近一次语音交互',
+    detail,
+    buttons: ['关闭'],
+  });
+}
 function menu() {
   return Menu.buildFromTemplate([
     { label: '显示数字人', click: showPet },
@@ -91,6 +122,7 @@ function menu() {
       },
     },
     { label: '服务设置…', click: openPreferences },
+    { label: '查看最近一次交互', click: showLastInteraction },
     {
       label: '重新连接',
       click: () => {
@@ -291,6 +323,27 @@ if (single)
       });
       ipcMain.on('pet:open-settings', (event) => {
         if (isLocal(event, pet)) openPreferences();
+      });
+      ipcMain.on('pet:interaction', (event, value) => {
+        if (!isLocal(event, pet) || typeof value?.text !== 'string' || !value.text.trim()) return;
+        const matches = Array.isArray(value.matches)
+          ? value.matches.slice(0, 8).filter((match) =>
+              typeof match?.title === 'string' &&
+              (typeof match.point === 'string' || typeof match.point === 'number') &&
+              typeof match.host === 'string' && Number.isInteger(match.port),
+            ).map(({ title, point, host, port }) =>
+              `${title.slice(0, 80)} · ${String(point).slice(0, 128)} → ${host.slice(0, 64)}:${port}`,
+            )
+          : [];
+        lastInteraction = {
+          text: value.text.trim().slice(0, 1000),
+          screenIp: typeof value.screenIp === 'string' ? value.screenIp.slice(0, 64) : '',
+          status: interactionStatuses.has(value.status) ? value.status : '',
+          error: typeof value.error === 'string' ? value.error.slice(0, 200) : '',
+          matches,
+          at: lastInteraction?.id && lastInteraction.id === value.id ? lastInteraction.at : Date.now(),
+          id: typeof value.id === 'string' ? value.id.slice(0, 64) : undefined,
+        };
       });
       ipcMain.on('pet:menu', (event) => {
         if (isLocal(event, pet)) menu().popup({ window: pet });

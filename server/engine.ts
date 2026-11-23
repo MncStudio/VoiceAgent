@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MicrophoneTest } from './mic-test.js';
-import type { AssistantState, ClientEvent, Message, ServerEvent } from '../shared/protocol.js';
+import type { AssistantState, ClientEvent, Message, ServerEvent, VoicePointResult } from '../shared/protocol.js';
 import type { Providers, ASRStream } from './providers/types.js';
 import {
   AudioRing,
@@ -16,7 +16,7 @@ import {
   wakeList,
 } from './audio.js';
 import type { SemanticPolicy } from './semantic.js';
-import { AsyncQueue, Semaphore } from './providers/queue.js';
+import { AsyncQueue, Semaphore, prebufferSpeech } from './providers/queue.js';
 import type { WakeAckRecording } from './wake-ack.js';
 export interface AudioOutput {
   write(pcm: Buffer, signal: AbortSignal): Promise<void>;
@@ -68,6 +68,7 @@ export class Conversation {
   private processing = Promise.resolve();
   private speechAt = 0;
   private userSpeaking = false;
+  private finishingQuestion = false;
   private recognizerEpoch = 0;
   private speakerLocked = false;
   private speakerTrusted = false;
@@ -161,6 +162,9 @@ export class Conversation {
       /** 回答过程中再次唤醒时的短应答；为空时沿用 wakeAck。 */
       rewakeAck?: string[];
       followupMs: number;
+      thinkingAck?: string;
+      onVoiceQuestion?: (text: string, report: (result: VoicePointResult) => void) => void;
+      longTtsPrebuffer?: boolean;
       /** 每次提问都要先唤醒：关闭回答后的免唤醒追问，以及回答中本人开口即打断。 */
       wakeRequired?: boolean;
       /** 句子明显没说完（“帮我查询”）时，停顿多久才当作说完；默认 3000ms。 */
@@ -299,7 +303,7 @@ export class Conversation {
   attachAudio(audio: AudioOutput) {
     this.audio = audio;
     // 语音一接通就预合成应答，第一次唤醒也不用等 TTS。
-    for (const text of [...(this.opts.wakeAck ?? []), ...(this.opts.rewakeAck ?? [])])
+    for (const text of [...(this.opts.wakeAck ?? []), ...(this.opts.rewakeAck ?? []), ...(this.opts.thinkingAck ? [this.opts.thinkingAck] : [])])
       void this.ackAudio(text).catch(() => {});
   }
   private ackAudio(text: string) {
@@ -326,7 +330,7 @@ export class Conversation {
    * 每次唤醒都先应一声（“我在”）。用户还在说（一句话直达）时等这句说完再应答，
    * 不盖住用户的话；应答不因用户开口而中断，回答的语音排在应答之后播放。
    */
-  private acknowledge(texts: string[]) {
+  private acknowledge(texts: string[], immediate = false) {
     if (!texts.length || this.p.demo || !this.audio) return;
     this.stopAck();
     const epoch = ++this.ackEpoch,
@@ -339,7 +343,7 @@ export class Conversation {
         // 用户继续说问题时不盖住人声；安静后按配置的短间隔直接播放应答。
         const start = performance.now();
         let quietSince = performance.now();
-        while (live() && performance.now() - start < 10000) {
+        while (!immediate && live() && performance.now() - start < 10000) {
           if (this.userSpeaking || (this.asr?.batch && this.asr.pending))
             quietSince = performance.now();
           else if (performance.now() - quietSince >= (this.opts.wakeAckDelayMs ?? 250)) break;
@@ -358,7 +362,7 @@ export class Conversation {
           ]);
         } catch {
           if (live())
-            this.emit({ type: 'notice', message: '已唤醒，语音应答暂不可用，请直接说问题。' });
+            this.emit({ type: 'notice', message: '语音提示暂不可用。' });
           return;
         } finally {
           clearTimeout(synthesisTimeout);
@@ -417,6 +421,10 @@ export class Conversation {
     return this.microphoneTest.start();
   }
   handle(event: ClientEvent) {
+    if (event.type === 'captions') {
+      this.emit(event);
+      return;
+    }
     if (this.microphoneTest.active && !['interrupt', 'reset'].includes(event.type)) return;
     if (this.microphoneTest.active) this.microphoneTest.cancel();
     if (event.type === 'wake-audio') {
@@ -442,6 +450,10 @@ export class Conversation {
       }
       return;
     }
+    if (event.type === 'finish-question') {
+      void this.finishQuestion().catch((error) => this.fail(error));
+      return;
+    }
     // Stop/cancel must never sit behind a slow network operation.
     if (event.type === 'interrupt') {
       this.interrupt(event.reason, event.heardChars);
@@ -453,7 +465,7 @@ export class Conversation {
       return;
     }
     if (event.type === 'vad') {
-      if (this.inputGate) return;
+      if (this.inputGate || this.finishingQuestion) return;
       if (event.utteranceId && !event.speaking && event.utteranceId !== this.utteranceId) return;
       if (event.speaking && !this.userSpeaking) {
         this.lastSpeechAudio = undefined;
@@ -551,8 +563,22 @@ export class Conversation {
       if (this.probe.stream) this.probe.stream.write(pcm);
       else if (this.probe.pending.length < 150) this.probe.pending.push(Buffer.from(pcm));
     }
-    if (this.asr) this.asr.write(pcm);
-    else if (this.asrReady && this.pendingAudio.length < 150)
+    if (this.finishingQuestion) return;
+    if (this.asr) {
+      const stream = this.asr;
+      stream.write(pcm);
+      if (this.state === 'LISTENING' && this.userSpeaking && !this.candidate) {
+        const utteranceId = this.utteranceId;
+        stream.preview?.((text) => {
+          if (this.asr !== stream || this.utteranceId !== utteranceId || this.inputGate ||
+              this.state !== 'LISTENING' || !this.userSpeaking || this.candidate) return;
+          const partial = stripWake(text, this.wakeWords).trim();
+          if (partial && !isBackchannel(partial)) {
+            this.emit({ type: 'transcript', text: this.committed + partial, final: false });
+          }
+        });
+      }
+    } else if (this.asrReady && this.pendingAudio.length < 150)
       this.pendingAudio.push(Buffer.from(pcm));
   }
   private closeRecognizer() {
@@ -566,6 +592,7 @@ export class Conversation {
   }
   /** keepAck：开始回答时保留正在播放的唤醒应答，回答排在它之后。 */
   private cancel(keepAck = false) {
+    this.finishingQuestion = false;
     this.verdict = undefined;
     this.isolatedWake?.abort();
     this.hostAnswer?.queue.end();
@@ -630,6 +657,8 @@ export class Conversation {
     return Math.min(3000, Math.max(minimum, performance.now() - this.speechAt + 400));
   }
   private interrupt(reason: string, heard?: number) {
+    // 手动结束提问后等待识别结果时，再点停止不再丢弃这一轮问题。
+    if (reason === 'stop' && this.finishingQuestion) return;
     if (heard !== undefined) this.heardChars = Math.min(heard, this.answer.length);
     const turnId = this.turnId,
       heardChars = this.heardChars,
@@ -649,7 +678,7 @@ export class Conversation {
     this.setState('LISTENING');
     // 点按打断时缓冲里多是播报回声，只回放很短的一段。
     void this.listen('query', reason === 'wake' ? 300 : 700).catch((e) => this.fail(e));
-    if (reason === 'wake') this.acknowledge(this.acks(true));
+    if (reason === 'wake') this.acknowledge(this.acks(true), true);
   }
   private async wake(source: 'button' | 'kws') {
     if (source === 'kws' && (this.inputGate || this.state === 'CANDIDATE')) return;
@@ -705,7 +734,7 @@ export class Conversation {
     if (source === 'button') {
       if (this.opts.speakerFocus)
         this.emit({ type: 'wake-confirmed', chime: false, ...this.newOwner() });
-      this.acknowledge(this.acks(false));
+      this.acknowledge(this.acks(false), true);
     }
     await this.listen(source === 'kws' ? 'verify' : 'query');
   }
@@ -1081,6 +1110,18 @@ export class Conversation {
     });
     this.lastResultAt = performance.now();
     this.lastRaw = raw;
+    if (this.finishingQuestion) {
+      let clean = stripWake(raw, this.wakeWords).trim();
+      if (this.ackEcho && clean.startsWith(this.ackEcho))
+        clean = clean.slice(this.ackEcho.length).trim();
+      if (clean && !isBackchannel(clean)) {
+        this.transcript = this.committed + clean;
+        this.lastFinal = final;
+        if (final) this.committed = this.transcript;
+        this.emit({ type: 'transcript', text: this.transcript, final: false });
+      }
+      return;
+    }
     const speakingNow = this.state === 'SPEAKING' || this.state === 'THINKING';
     if (this.candidate) {
       if (this.keywordCandidate) {
@@ -1320,7 +1361,47 @@ export class Conversation {
     this.emit({ type: 'transcript', text: '', final: false });
     void this.listen('query', 0).catch((e) => this.fail(e));
   }
+  /** 中控结束提问：冻结本次收音，收齐识别结果后直接提交。 */
+  private async finishQuestion() {
+    if (this.state !== 'LISTENING' || this.candidate || this.finishingQuestion) return;
+    this.finishingQuestion = true;
+    this.userSpeaking = false;
+    clearTimeout(this.endpoint);
+    clearTimeout(this.timeout);
+    clearTimeout(this.speculationTimer);
+    this.decisionAbort?.abort();
+    this.decisionEpoch++;
+    const generation = this.generation;
+    this.setState('THINKING');
+    try {
+      await this.asrReady;
+    } catch (error) {
+      if (generation === this.generation && !this.disposed) this.fail(error);
+      return;
+    }
+    if (generation !== this.generation || this.disposed) return;
+    const stream = this.asr;
+    stream?.finish(this.utteranceId);
+    const start = performance.now();
+    while (generation === this.generation && !this.disposed &&
+      (stream?.batch ? stream.pending : !this.lastFinal) &&
+      performance.now() - start < (stream?.batch ? 30000 : 900)) await delay(30);
+    if (generation !== this.generation || this.disposed) return;
+    if (stream?.pending) {
+      this.fail(new Error('提问识别超时，请重新唤醒后提问。'));
+      return;
+    }
+    const text = this.transcript.trim();
+    if (!text) {
+      this.cancel();
+      this.setState('IDLE');
+      this.emit({ type: 'notice', message: '尚未识别到问题，请重新唤醒后提问。' });
+      return;
+    }
+    this.submitVoiceQuestion(text);
+  }
   private finishListening() {
+    if (this.finishingQuestion) return;
     if (this.inputGate && this.state === 'LISTENING') {
       this.armNoSpeech(this.listenMs);
       return;
@@ -1808,6 +1889,10 @@ export class Conversation {
       detail: '已提交问答',
     });
     void this.respond(text);
+    if (this.opts.onVoiceQuestion) {
+      const id = randomUUID();
+      this.opts.onVoiceQuestion(text, (result) => this.emit({ ...result, type: 'voice-point', id, text }));
+    }
   }
   private async respond(text: string) {
     if (!text.trim()) return;
@@ -1870,7 +1955,10 @@ export class Conversation {
         await slots.acquire();
         try {
           if (signal.aborted) return audio.end();
-          for await (const pcm of this.p.tts.synth(text, signal)) audio.push(pcm);
+          for await (const pcm of this.p.tts.synth(text, signal)) {
+            signal.throwIfAborted();
+            if (pcm.length) audio.push(pcm);
+          }
           audio.end();
         } catch (e) {
           audio.end(
@@ -1883,6 +1971,7 @@ export class Conversation {
     };
     let buffer = '',
       sourceOffset = 0,
+      speechCharacters = 0,
       firstSegment = true;
     const queueSpeech = (final = false) => {
       for (;;) {
@@ -1895,27 +1984,42 @@ export class Conversation {
         if (!part.text.trim()) continue;
         // 只有引用和标点的段落没有可朗读正文。
         if (source !== part.text && !/[\p{L}\p{N}\p{S}]/u.test(part.text)) continue;
+        speechCharacters += part.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
         synthesize(part.text, source, offset);
         firstSegment = false;
       }
     };
+    if (this.opts.thinkingAck) this.acknowledge([this.opts.thinkingAck]);
     const ack = this.ackDone;
     const speaking = (async () => {
       // 唤醒应答还没播完时，回答排在它之后，不与“我在”交叠。
       if (ack) await ack;
       let inputToken: number | undefined;
       try {
-        for await (const job of jobs) {
+        const frames = async function* () {
+          for await (const job of jobs) {
+            let first = true;
+            for await (const pcm of job.audio) {
+              yield { job, pcm, first };
+              first = false;
+            }
+            yield { job, pcm: undefined, first: false };
+          }
+        };
+        let bytes = 0;
+        for await (const frame of prebufferSpeech(frames(), signal, () =>
+          this.opts.longTtsPrebuffer === true &&
+          speechCharacters >= 30,
+        )) {
           if (generation !== this.generation) return;
-          let first = true,
-            bytes = 0;
+          const { job, pcm, first } = frame;
           if (this.p.demo || !this.audio) {
             if (!this.p.demo)
               this.emit({ type: 'notice', message: '语音尚未连接，本次仅显示文字。' });
             this.heardChars = job.offset + job.source.length;
             continue;
           }
-          for await (const pcm of job.audio) {
+          if (pcm) {
             signal.throwIfAborted();
             if (first) {
               if (inputToken === undefined) inputToken = this.blockInput('数字人语音回答', true);
@@ -1942,10 +2046,10 @@ export class Conversation {
                 durationMs: job.text.length * 190,
                 estimated: true,
               });
-              first = false;
             }
             bytes += pcm.length;
             await this.audio.write(pcm, signal);
+            continue;
           }
           signal.throwIfAborted();
           if (!bytes) throw new Error('TTS 未返回音频，请检查音色权限。');
@@ -1958,6 +2062,7 @@ export class Conversation {
             durationMs,
             estimated: true,
           });
+          bytes = 0;
         }
         await this.audio?.drain();
       } finally {

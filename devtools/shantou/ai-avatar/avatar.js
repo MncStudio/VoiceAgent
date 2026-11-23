@@ -5,6 +5,7 @@ const baseWrap = document.getElementById('baseWrap');
 const baseImg = document.getElementById('baseImg');
 const log = (...args) => console.log('[AI头像]', ...args);
 const desktop = !!globalThis.petDesktop;
+if (desktop) document.documentElement.classList.add('desktop');
 const robot = document.getElementById('robot');
 const rig = new RobotRig(robot);
 let agent;
@@ -14,7 +15,7 @@ let voiceIntent = false;
 let failed = false;
 let lastError = '';
 let reconnecting = false;
-const screenAvatar = !desktop && !baseUrl;
+const screenAvatar = !baseUrl;
 let microphoneAccess = 'unknown';
 let playbackAccess = 'unknown';
 let microphonePermission;
@@ -36,6 +37,77 @@ const outputStatus = {
 const connectionStatus = { icon: document.getElementById('connectionStatus'), name: '连接异常' };
 const statuses = [micStatus, outputStatus];
 const detailTriggers = [...statuses, connectionStatus];
+
+const subtitleChannel = new BroadcastChannel('chaobao.subtitles');
+let captionsEnabled = localStorage.getItem('chaobao.captions') !== '0';
+subtitleChannel.addEventListener('message', ({ data }) => {
+  if (data?.type === 'subtitle-request')
+    subtitleChannel.postMessage({ type: 'captions', enabled: captionsEnabled });
+});
+addEventListener('pagehide', () => subtitleChannel.close());
+
+{
+const caption = document.getElementById('speechCaption');
+let captionsEnabled = localStorage.getItem('chaobao.captions') !== '0';
+let captionTimer;
+let captionQueue = [];
+let currentCaption;
+function renderCaption() {
+  caption.textContent = (currentCaption?.text ?? '').replace(/<cite\b[^>]*>[\s\S]*?<\/cite>/giu, '').replace(/<cite\b[\s\S]*$/giu, '');
+  caption.hidden = !captionsEnabled || !caption.textContent;
+}
+function clearCaption() {
+  clearTimeout(captionTimer);
+  captionQueue = [];
+  currentCaption = undefined;
+  renderCaption();
+}
+function advanceCaption() {
+  clearTimeout(captionTimer);
+  currentCaption = captionQueue.shift();
+  renderCaption();
+  if (currentCaption) {
+    currentCaption.started = performance.now();
+    captionTimer = setTimeout(advanceCaption, currentCaption.durationMs);
+  }
+}
+renderCaption();
+const channel = new BroadcastChannel('chaobao.subtitles');
+channel.addEventListener('message', ({ data: event }) => {
+    if (event.type === 'captions') {
+      captionsEnabled = event.enabled;
+      localStorage.setItem('chaobao.captions', captionsEnabled ? '1' : '0');
+      renderCaption();
+    }
+    if (event.type === 'ack') {
+      clearCaption();
+      captionQueue.push({ text: event.text, durationMs: Math.max(1000, event.text.length * 250) });
+      advanceCaption();
+    }
+    if (event.type === 'utterance') {
+      if (currentCaption && !currentCaption.turnId) clearCaption();
+      captionQueue.push({ ...event });
+      if (!currentCaption) advanceCaption();
+    }
+    if (event.type === 'alignment') {
+      const item = [currentCaption, ...captionQueue].find(
+        (item) => item?.turnId === event.turnId && item?.offset === event.offset,
+      );
+      if (item) {
+        item.durationMs = event.durationMs;
+        if (item === currentCaption) {
+          clearTimeout(captionTimer);
+          captionTimer = setTimeout(advanceCaption,
+            Math.max(0, item.durationMs - (performance.now() - item.started)));
+        }
+      }
+    }
+    if (event.type === 'interrupted' || event.type === 'error' ||
+        (event.type === 'state' && ['IDLE', 'LISTENING'].includes(event.state))) clearCaption();
+});
+channel.postMessage({ type: 'subtitle-request' });
+addEventListener('pagehide', () => { clearTimeout(captionTimer); channel.close(); });
+}
 
 function browserAccess(status) {
   if (status === outputStatus) return playbackAccess;
@@ -210,8 +282,10 @@ function showError(error) {
 }
 
 async function init() {
-  // 使用服务当前的 SDK，不携带 main 分支的旧 voice-agent.js。
-  const { ChaobaoAssistant } = await import(`${baseUrl}/sdk/chaobao-sdk.js`);
+  // 桌宠从本地包加载 SDK，网页从语音服务加载。
+  const { ChaobaoAssistant } = await import(`${baseUrl}/sdk/chaobao-sdk.js`).catch((error) => {
+    throw new Error(`语音 SDK 加载失败：${error.message}`, { cause: error });
+  });
   if (disposed) return;
   agent = new ChaobaoAssistant({ baseUrl, screenAvatar });
   agent.on('state', renderState);
@@ -235,6 +309,18 @@ async function init() {
     microphoneAccess = microphone ?? microphoneAccess;
     playbackAccess = playback ?? playbackAccess;
     renderAudioStatus();
+  });
+  agent.on('event', (event) => {
+    if (desktop) dispatchEvent(new CustomEvent('avatar-dialogue', { detail: event }));
+    if (!['captions', 'ack', 'utterance', 'alignment', 'interrupted', 'error', 'state'].includes(event.type)) return;
+    if (event.type === 'captions') {
+      captionsEnabled = event.enabled;
+      localStorage.setItem('chaobao.captions', captionsEnabled ? '1' : '0');
+    }
+    subtitleChannel.postMessage(event);
+  });
+  agent.on('voice', (enabled) => {
+    if (!enabled) subtitleChannel.postMessage({ type: 'interrupted' });
   });
   agent.on('transcript', ({ text, final }) => log(final ? '用户说:' : '识别中:', text));
   agent.on('delta', ({ text }) => log('回复增量:', text));

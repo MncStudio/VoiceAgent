@@ -14,10 +14,11 @@ const screenWakePoints = new Map<number, string>([
   [63, '192.168.112.150'],
   [71, '192.168.110.170'],
 ]);
+const captionPoints = new Map([...screenWakePoints.values()].map((ip, index) => [73 + index * 2, ip]));
 const screenIps = new Set(screenWakePoints.values());
 
 function avatarPointIp(point: number) {
-  return Number.isInteger(point) ? screenWakePoints.get(point % 2 === 0 ? point - 1 : point) : undefined;
+  return Number.isInteger(point) ? (point >= 73 ? captionPoints : screenWakePoints).get(point % 2 === 0 ? point - 1 : point) : undefined;
 }
 
 export function isAvatarControlPoint(point: number) {
@@ -116,7 +117,8 @@ export function listenForAvatarControl(
       receipt('bad_key', point);
       return;
     }
-    const action = point % 2 === 1 ? 'wake' : 'stop';
+    const captions = point >= 73;
+    const action = captions ? (point % 2 ? 'captions-on' : 'captions-off') : (point % 2 ? 'wake' : 'stop');
     const ip = avatarPointIp(point);
     const available = ip ? targets(ip) : [];
     const target = available.length === 1 ? available[0] : undefined;
@@ -130,13 +132,15 @@ export function listenForAvatarControl(
       socket.send(JSON.stringify({ ok: false, point, error }), peer.port, peer.address);
       return;
     }
-    const active = target.state !== 'IDLE';
-    const dispatched = action === 'wake' ? !active || target.state === 'CANDIDATE' : active;
+    const active = target.state !== 'IDLE' && target.state !== 'THINKING';
+    const dispatched = captions || action === 'wake' || active;
     if (dispatched) {
       target.handle(
-        action === 'wake'
+        captions ? { type: 'captions', enabled: point % 2 === 1 } : action === 'wake'
           ? { type: 'wake', source: 'button' }
-          : { type: 'interrupt', reason: 'stop' },
+          : target.state === 'LISTENING'
+            ? { type: 'finish-question' }
+            : { type: 'interrupt', reason: 'stop' },
       );
     }
     receipt(dispatched ? 'dispatched' : 'already_in_state', point);

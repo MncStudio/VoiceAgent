@@ -11,6 +11,8 @@ export type AssistantState = (typeof stateNames)[number];
 export type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 export type CharMark = { char: string; startMs: number; endMs: number; estimated: boolean };
 export const clientEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('captions'), enabled: z.boolean() }),
+  z.object({ type: z.literal('finish-question') }),
   z.object({
     type: z.literal('wake'),
     source: z.enum(['kws', 'button']),
@@ -69,7 +71,16 @@ export const clientEventSchema = z.discriminatedUnion('type', [
   }),
 ]);
 export type ClientEvent = z.infer<typeof clientEventSchema>;
+export type VoicePointResult = {
+  status: 'disabled' | 'no-match' | 'negated' | 'ambiguous' | 'sending' | 'sent' | 'failed';
+  screenIp?: string;
+  matches: { title: string; point: number | string; host: string; port: number }[];
+  error?: string;
+};
+
 export type ServerEvent =
+  | ({ type: 'voice-point'; id: string; text: string } & VoicePointResult)
+  | { type: 'captions'; enabled: boolean }
   | { type: 'state'; state: AssistantState; followupUntil?: number }
   /** 收音排查信息，独立于对话记录，不会触发问答。 */
   | {

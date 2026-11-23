@@ -25,6 +25,15 @@ import {
 } from './avatar-control.js';
 import { readWorkstationAudio } from './workstation-audio.js';
 import { loadWakeAck } from './wake-ack.js';
+import { createVoicePointTrigger } from './voice-point-rules.js';
+
+const onVoiceQuestion = config.VOICE_POINT_RULES_FILE
+  ? createVoicePointTrigger(JSON.parse(readFileSync(config.VOICE_POINT_RULES_FILE, 'utf8')), {
+      host: config.VOICE_POINT_UDP_HOST,
+      port: config.VOICE_POINT_UDP_PORT,
+      payload: config.VOICE_POINT_UDP_PAYLOAD,
+    })
+  : undefined;
 const app = express();
 const server = createServer(app);
 app.disable('x-powered-by');
@@ -290,6 +299,12 @@ app.post('/api/sessions', (req, res) => {
         ),
       )
     : undefined;
+  const screenIp =
+    req.body?.screenAvatar === true &&
+    config.AVATAR_PROXY_KEY &&
+    validControlKey(req.headers['x-avatar-proxy-key'], config.AVATAR_PROXY_KEY)
+      ? avatarScreenIp(req.headers['x-real-ip'])
+      : undefined;
   const engine = new Conversation(
     createProviders(config),
     (event: ServerEvent) => {
@@ -304,8 +319,15 @@ app.post('/api/sessions', (req, res) => {
       rewakeAck: config.REWAKE_ACK.split(/[,，]/)
         .map((s) => s.trim())
         .filter(Boolean),
+      thinkingAck: config.THINKING_ACK,
+      onVoiceQuestion: (text, report) => {
+        if (onVoiceQuestion) onVoiceQuestion(text, screenIp, report);
+        else report({ status: 'disabled', screenIp, matches: [] });
+      },
       followupMs: config.FOLLOWUP_MS,
       wakeRequired: config.WAKE_REQUIRED === 'true',
+      longTtsPrebuffer:
+        config.PROVIDER === 'local' && config.LOCAL_TTS_LONG_PREBUFFER === 'true',
       missLog: config.WAKE_MISS_LOG === 'true',
       asrWakeFallback: config.WAKE_ASR_FALLBACK === 'true',
       listenMs: config.WAKE_LISTEN_MS,
@@ -325,12 +347,6 @@ app.post('/api/sessions', (req, res) => {
       external: req.body?.external === true,
     },
   );
-  const screenIp =
-    req.body?.screenAvatar === true &&
-    config.AVATAR_PROXY_KEY &&
-    validControlKey(req.headers['x-avatar-proxy-key'], config.AVATAR_PROXY_KEY)
-      ? avatarScreenIp(req.headers['x-real-ip'])
-      : undefined;
   sessions.set(id, { id, engine, events, screenIp, created: Date.now() });
   res.json({ id });
 });

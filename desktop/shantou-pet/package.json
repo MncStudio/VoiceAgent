@@ -1,6 +1,6 @@
 {
   "name": "shantou-desktop-pet",
-  "version": "1.0.2",
+  "version": "1.0.10",
   "private": true,
   "description": "陕投数字人 Windows 桌宠",
   "author": "Mnc",
@@ -9,7 +9,7 @@
   },
   "main": "app/main.cjs",
   "scripts": {
-    "prepare:assets": "node scripts/prepare.mjs",
+    "prepare:assets": "npm --prefix ../.. run build:sdk && node scripts/prepare.mjs",
     "start": "npm run prepare:assets && electron .",
     "build:win": "npm run prepare:assets && electron-builder --win nsis portable --x64",
     "build:dir": "npm run prepare:assets && electron-builder --win --x64 --dir",

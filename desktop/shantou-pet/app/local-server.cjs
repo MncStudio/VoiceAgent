@@ -6,10 +6,11 @@ const { onsiteOrigin } = require('./config.cjs');
 
 const onsiteCa = fs.readFileSync(path.join(__dirname, 'shantou-ca.crt'));
 const voicePath = /^\/api\/sessions\/[^/]+\/voice$/u;
+const sdkPath = /^\/sdk\/(?:chaobao-sdk\.js|chunks\/[a-zA-Z0-9_-]+\.js)$/u;
 const livekitPath = /^\/livekit\/rtc(?:\/v1)?(?:\/validate)?$/u;
 
 const proxyPath =
-  /^\/(?:api\/|sdk\/|models\/|vendor\/|control(?:\?|$)|audio-worklet\.js(?:\?|$)|kws-worker\.js(?:\?|$))/u;
+  /^\/(?:api\/|models\/|vendor\/|control(?:\?|$)|audio-worklet\.js(?:\?|$)|kws-worker\.js(?:\?|$))/u;
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -120,7 +121,7 @@ async function startLocalServer(getSettings, root = __dirname) {
       req.pipe(upstream);
       return;
     }
-    const file = files.get(route);
+    const file = sdkPath.test(route) ? 'assets' + route : files.get(route);
     if (!file || !['GET', 'HEAD'].includes(req.method)) {
       res.writeHead(404);
       res.end('Not found');

@@ -1,0 +1,12 @@
+[
+  [
+    "            out_tokens = []\r\n            while True:\r\n",
+    "            try:\r\n                out_tokens = []\r\n                while True:\r\n                    with self.lock:\r\n                        if self.vllm_output_queue[uuid].empty() is True:\r\n                            request_outputs: List[RequestOutput] = self.vllm.step()\r\n                            for request_output in request_outputs:\r\n                                top_ids = list(request_output.outputs[0].token_ids)[-1]\r\n                                self.vllm_output_queue[request_output.request_id].put(top_ids)\r\n                    if self.vllm_output_queue[uuid].empty() is False:\r\n                        top_ids = self.vllm_output_queue[uuid].get()\r\n                        if top_ids in self.stop_token_ids:\r\n                            break\r\n                        # in stream mode, yield token one by one\r\n                        yield top_ids\r\n                        out_tokens.append(top_ids)\r\n                        if len(out_tokens) == max_len:\r\n                            break\r\n                    time.sleep(0.001)\r\n            finally:\r\n",
+    514
+  ],
+  [
+    "                    if self.vllm_output_queue[uuid].empty() is True:\r\n                        request_outputs: List[RequestOutput] = self.vllm.step()\r\n                        for request_output in request_outputs:\r\n                            top_ids = list(request_output.outputs[0].token_ids)[-1]\r\n                            self.vllm_output_queue[request_output.request_id].put(top_ids)\r\n                if self.vllm_output_queue[uuid].empty() is False:\r\n                    top_ids = self.vllm_output_queue[uuid].get()\r\n                    if top_ids in self.stop_token_ids:\r\n                        break\r\n                    # in stream mode, yield token one by one\r\n                    yield top_ids\r\n                    out_tokens.append(top_ids)\r\n                    if len(out_tokens) == max_len:\r\n                        break\r\n                time.sleep(0.001)\r\n            with self.lock:\r\n                self.vllm_output_queue.pop(uuid)\r\n",
+    "                    self.vllm.abort_request(uuid)\r\n                    self.vllm_output_queue.pop(uuid, None)\r\n",
+    517
+  ]
+]

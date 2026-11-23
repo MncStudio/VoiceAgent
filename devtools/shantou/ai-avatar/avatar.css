@@ -168,3 +168,85 @@ body {
     transition: none;
   }
 }
+#speechCaption {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(420px, calc(100vw - 24px));
+  max-height: 160px;
+  overflow: auto;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(10, 29, 42, .94);
+  color: #f4fcff;
+  font-size: 20px;
+  line-height: 1.6;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* 大屏嵌入采用固定的 480 × 480 像素画布。 */
+html:not(.desktop),
+html:not(.desktop) body {
+  width: 480px;
+  height: 480px;
+  min-height: 480px;
+  overflow: hidden;
+}
+.stage {
+  width: 480px;
+  height: 480px;
+  justify-content: flex-end;
+  padding-bottom: 40px;
+}
+.stage .robot,
+.stage .baseWrap {
+  transform: translateX(120px);
+}
+.stage .speech-bubble {
+  position: absolute;
+  bottom: 160px;
+  left: 16px;
+  width: 244px;
+  z-index: 3;
+  filter: drop-shadow(0 6px 12px rgba(18, 70, 106, .16));
+}
+.stage .speech-bubble:has(#speechCaption[hidden]) {
+  display: none;
+}
+.stage .speech-bubble::after {
+  content: '';
+  position: absolute;
+  right: -8px;
+  bottom: 26px;
+  width: 16px;
+  height: 16px;
+  transform: rotate(45deg);
+  border-top: 1px solid #a7d9ef;
+  border-right: 1px solid #a7d9ef;
+  background: #edf9ff;
+}
+.stage #speechCaption {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  width: 100%;
+  height: auto;
+  max-height: 272px;
+  overflow: auto;
+  padding: 16px 18px;
+  border: 1px solid #a7d9ef;
+  border-radius: 20px 20px 8px 20px;
+  background: linear-gradient(145deg, #ffffff, #edf9ff);
+  color: #153c58;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.7;
+  text-align: left;
+  scrollbar-width: thin;
+  scrollbar-color: #a7d9ef transparent;
+}

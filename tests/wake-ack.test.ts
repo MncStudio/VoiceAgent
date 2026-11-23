@@ -50,7 +50,20 @@ function harness(text: string, tts: Providers['tts'], recording = false) {
   return { c, events, write, output };
 }
 describe('固定唤醒应答与正常音量', () => {
-  it('已生成的我在跳过网络合成和预热，安静后约 120ms 整段送出', async () => {
+  it('点击唤醒不等旁边人声安静，立即播放固定我在，聆听中重复点击仍回应', async () => {
+    const { c, events, output } = harness('我在', { async *synth() { yield Buffer.alloc(960); } }, true);
+    c.attachAudio(output);
+    c.handle({ type: 'vad', speaking: true, target: false });
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.filter(e => e.type === 'ack')).toHaveLength(1);
+    c.handle({ type: 'vad', speaking: true, target: false });
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.filter(e => e.type === 'ack')).toHaveLength(2);
+  });
+
+  it('已生成的我在跳过网络合成和预热，点击后立即整段送出', async () => {
     const synth = vi.fn(async function* () {
       throw Error('TTS unavailable');
       yield Buffer.alloc(0);
@@ -62,7 +75,7 @@ describe('固定唤醒应答与正常音量', () => {
     expect(synth).not.toHaveBeenCalled();
     expect(events).toContainEqual({ type: 'ack', text: '我在' });
     expect(events.find((e) => e.type === 'metrics' && e.name === 'wakeAck')).toMatchObject({
-      ms: 120,
+      ms: 0,
     });
     expect(write).toHaveBeenCalledTimes(1);
     expect((write.mock.calls[0] as unknown as [Buffer])[0]).toEqual(
@@ -98,10 +111,11 @@ describe('固定唤醒应答与正常音量', () => {
     expect(calls).toBe(2);
     expect(events).toContainEqual({ type: 'ack', text: '空应答重试校验' });
   });
-  it('实际固定音频为短促的 24kHz PCM，格式不符或全静音时拒绝加载', () => {
+  it('实际固定音频为 24kHz PCM，格式不符或全静音时拒绝加载', () => {
     const wav = readFileSync('devtools/shantou/wake_ack.wav');
     const loaded = loadWakeAck('devtools/shantou/wake_ack.wav', '我在')!;
-    expect(loaded.pcm.length / 48).toBe(410);
+    // 24kHz 16bit 单声道，加载后原样返回数据段。
+    expect(wav.readUInt32LE(24)).toBe(24000);
     expect(loaded.pcm).toEqual(wav.subarray(44));
     expect(loadWakeAck('', '我在')).toBeUndefined();
     const dir = mkdtempSync(path.join(tmpdir(), 'wake-ack-'));

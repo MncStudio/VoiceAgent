@@ -1,0 +1,37 @@
+[
+  [
+    "",
+    "import logging\r\nfrom contextlib import closing\r\n",
+    0
+  ],
+  [
+    "            for i in token_generator:\r\n                if stop_event is not None and stop_event.is_set():\r\n                    break\r\n                if i in self.silent_tokens:\r\n                    cur_silent_token_num += 1\r\n                    if cur_silent_token_num > max_silent_token_num:\r\n                        continue\r\n                else:\r\n                    cur_silent_token_num = 0\r\n                self.tts_speech_token_dict[uuid].append(i)\r\n",
+    "            with closing(token_generator):\r\n                for i in token_generator:\r\n                    if stop_event is not None and stop_event.is_set():\r\n                        break\r\n                    if i in self.silent_tokens:\r\n                        cur_silent_token_num += 1\r\n                        if cur_silent_token_num > max_silent_token_num:\r\n                            continue\r\n                    else:\r\n                        cur_silent_token_num = 0\r\n                    self.tts_speech_token_dict[uuid].append(i)\r\n",
+    120
+  ],
+  [
+    "                                 gpu_memory_utilization=0.2)\r\n",
+    "                                 gpu_memory_utilization=0.16, max_model_len=1024, max_num_seqs=1, enforce_eager=True)\r\n",
+    288
+  ],
+  [
+    "",
+    "            began = time.perf_counter()\r\n",
+    343
+  ],
+  [
+    "",
+    "            finally:\r\n                logging.info(\"tts decode_ms=%.1f tokens=%d\", (time.perf_counter()-began)*1000,\r\n                             len(self.tts_speech_token_dict[this_uuid]))\r\n",
+    351
+  ],
+  [
+    "",
+    "                        began_wave = time.perf_counter()\r\n",
+    364
+  ],
+  [
+    "",
+    "                        logging.info(\"tts waveform_ms=%.1f\", (time.perf_counter()-began_wave)*1000)\r\n",
+    372
+  ]
+]

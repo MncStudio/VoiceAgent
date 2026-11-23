@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>陕投数字人客户端下载</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.65 system-ui, "Microsoft YaHei", sans-serif; color: #142c43; background: #edf5fa; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 24px; }
+    main { width: min(100%, 560px); padding: clamp(24px, 6vw, 44px); border: 1px solid #c5dbe9; border-radius: 20px; background: #fff; box-shadow: 0 14px 48px #24476014; }
+    img { display: block; width: 76px; height: auto; margin-bottom: 12px; }
+    h1 { margin: 0; font-size: clamp(24px, 5vw, 32px); line-height: 1.3; }
+    p { margin: 10px 0 20px; color: #446079; }
+    a { display: inline-block; padding: 13px 20px; border-radius: 9px; background: #0b59a3; color: #fff; font-weight: 650; text-decoration: none; }
+    a:hover { background: #08447e; }
+    .secondary-link { padding: 0; background: transparent; color: #0b59a3; text-decoration: underline; }
+    .secondary-link:hover { background: transparent; color: #08447e; }
+    a:focus-visible { outline: 3px solid #0a5ca7; outline-offset: 4px; }
+    [hidden] { display: none !important; }
+    a[aria-disabled="true"] { opacity: .65; cursor: wait; }
+    progress { display: block; width: 100%; height: 10px; margin-top: 16px; accent-color: #0b59a3; }
+    #download-status { min-height: 1.6em; margin: 8px 0 0; }
+    ol { border-top: 1px solid #dce8f1; margin: 24px 0 0; padding: 20px 0 0 22px; }
+    li + li { margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="/ai-avatar/ai-avatar.svg" alt="" width="76">
+    <h1>陕投数字人客户端下载</h1>
+    <p>最新版 1.0.10 · Windows 10 / 11 x64 · 约 107 MB</p>
+    <a id="download" href="/windows-download/Shantou-Pet-1.0.10-x64-Setup.exe" download
+       data-size="112677646" data-sha256="d12305840566295cc56abe2c4e716a3b85ee7cb534c6ed5b008b93fb5580a070">下载最新版安装包</a>
+    <progress id="download-progress" aria-label="安装包下载进度" hidden></progress>
+    <p id="download-status" role="status" hidden></p>
+    <p><a class="secondary-link" href="/windows-download/Shantou-Pet-1.0.10-x64-Setup.exe">直接下载安装包</a></p>
+    <ol>
+      <li>在系统托盘右键点击数字人图标，选择「退出陕投数字人」。</li>
+      <li>运行下载的安装包，选择原安装目录覆盖安装。</li>
+      <li>安装完成后打开新版数字人。</li>
+    </ol>
+    <p>如果浏览器显示「不安全」，请联系现场管理员确认并信任<a class="secondary-link" href="/shantou-ca.crt">现场站点证书</a>，再重新打开下载页。</p>
+    <p>麒麟系统版计划支持，暂未发布。</p>
+  </main>
+  <script>
+    const download = document.getElementById('download');
+    const progress = document.getElementById('download-progress');
+    const status = document.getElementById('download-status');
+    const source = download.href;
+    const filename = new URL(source).pathname.split('/').pop();
+    const size = Number(download.dataset.size);
+    const chunkSize = 1024 * 1024;
+    const chunks = [];
+    let offset = 0;
+    let busy = false;
+    let complete = false;
+
+    async function fetchChunk(start, end) {
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        try {
+          const response = await fetch(source, {
+            headers: { Range: `bytes=${start}-${end}` },
+            signal: AbortSignal.timeout(15000),
+            cache: 'no-store',
+          });
+          if (response.status !== 206 ||
+              response.headers.get('Content-Range') !== `bytes ${start}-${end}/${size}`) {
+            await response.body?.cancel();
+            throw new Error('服务器返回的分段范围不正确。');
+          }
+          const chunk = await response.blob();
+          if (chunk.size !== end - start + 1) throw new Error('分段未传完。');
+          return chunk;
+        } catch (error) {
+          if (attempt === 5) throw error;
+          status.textContent = `网络波动，正在重试当前分段（${attempt}/4）…`;
+          await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+        }
+      }
+    }
+
+    download.addEventListener('click', async (event) => {
+      if (complete) return;
+      event.preventDefault();
+      if (busy) return;
+      busy = true;
+      download.setAttribute('aria-disabled', 'true');
+      download.textContent = '正在下载安装包…';
+      progress.hidden = false;
+      progress.max = size;
+      progress.value = offset;
+      status.hidden = false;
+      try {
+        while (offset < size) {
+          status.textContent = `已下载 ${Math.floor(offset * 100 / size)}%，请保持此页面打开。`;
+          const end = Math.min(offset + chunkSize, size) - 1;
+          chunks.push(await fetchChunk(offset, end));
+          offset = end + 1;
+          progress.value = offset;
+        }
+        status.textContent = '下载完成，正在核对安装包…';
+        const file = new Blob(chunks, { type: 'application/octet-stream' });
+        if (globalThis.crypto?.subtle) {
+          const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+          const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          if (hex !== download.dataset.sha256) {
+            offset = 0;
+            chunks.length = 0;
+            progress.value = 0;
+            throw new Error('安装包校验失败，请重新下载。');
+          }
+        }
+        download.href = URL.createObjectURL(file);
+        download.download = filename;
+        download.textContent = '保存 Windows 安装包';
+        complete = true;
+        chunks.length = 0;
+        status.textContent = '安装包已就绪，请点击上方按钮保存。';
+      } catch (error) {
+        download.textContent = offset ? '继续下载安装包' : '重新下载安装包';
+        status.textContent = offset
+          ? `下载暂停，已保留 ${Math.floor(offset * 100 / size)}%。请点击继续下载。`
+          : error.message + ' 请点击按钮重试。';
+      } finally {
+        busy = false;
+        download.removeAttribute('aria-disabled');
+      }
+    });
+  </script>
+</body>
+</html>

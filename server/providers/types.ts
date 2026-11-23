@@ -6,6 +6,8 @@ export interface ASRStream {
   /** 文件请求尚在处理中，不能把网络等待当成“没有识别到语音”。 */
   readonly pending?: boolean;
   write(pcm: Buffer): void;
+  /** 文件识别的临时字幕，不能用作提问或控制指令。 */
+  preview?(onText: (text: string) => void): void;
   finish(utteranceId?: string): void;
   close(): void;
 }

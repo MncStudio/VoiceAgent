@@ -66,7 +66,7 @@ test('本地代理只提供桌宠资源，保留服务前缀并转发控制 WebS
   }
 });
 
-test('现场代理为 SDK 和 LiveKit 信令使用现场 CA，其他服务继续使用标准 TLS', async (t) => {
+test('桌宠在本地加载 SDK 及分块，现场 API 和 LiveKit 仍验证 TLS', async (t) => {
   const onsiteVoice = `wss://${new URL(onsiteOrigin).host}/livekit`;
   let voiceUrl = onsiteVoice;
   let serverUrl = onsiteOrigin;
@@ -98,13 +98,22 @@ test('现场代理为 SDK 和 LiveKit 信令使用现场 CA，其他服务继续
   });
   const sdk = await fetch(local.origin + '/sdk/chaobao-sdk.js');
   assert.equal(sdk.status, 200);
-  await sdk.text();
-  assert.match(requests[0].options.ca.toString(), /BEGIN CERTIFICATE/u);
-  assert.equal(requests[0].options.rejectUnauthorized, undefined);
+  assert.match(sdk.headers.get('content-type'), /javascript/u);
+  const sdkEntry = await sdk.text();
+  assert.match(sdkEntry, /ChaobaoAssistant/u);
+  const chunkPath = sdkEntry.match(/["']\.\/(chunks\/[^"']+\.js)["']/u)?.[1];
+  assert.ok(chunkPath);
+  const chunk = await fetch(local.origin + '/sdk/' + chunkPath);
+  assert.equal(chunk.status, 200);
+  assert.match(chunk.headers.get('content-type'), /javascript/u);
+  assert.ok((await chunk.text()).length > 1000);
+  assert.equal(requests.length, 0);
   const voice = () => fetch(local.origin + '/api/sessions/test/voice', { method: 'POST' });
   const reply = await (await voice()).json();
   assert.equal(reply.url, local.origin.replace('http:', 'ws:') + '/livekit');
   assert.equal(reply.token, 'test-token');
+  assert.match(requests[0].options.ca.toString(), /BEGIN CERTIFICATE/u);
+  assert.equal(requests[0].options.rejectUnauthorized, undefined);
   assert.equal(requests.at(-1).options.headers['accept-encoding'], 'identity');
   const socket = new WebSocket(reply.url + '/rtc/v1?access_token=test', { origin: local.origin });
   t.after(() => socket.terminate());

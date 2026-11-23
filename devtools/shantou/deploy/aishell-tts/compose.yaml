@@ -1,0 +1,20 @@
+services:
+  aishell-tts:
+    image: jiashidun/aishell-tts:20261120-sweet
+    container_name: jiashidun-aishell-tts
+    restart: unless-stopped
+    environment:
+      AISHELL_SPEAKER_ID: "1"
+      AISHELL_SPEECH_SPEED: "1.1"
+    cpus: 8
+    mem_limit: 4g
+    ports:
+      - "192.168.112.22:50012:50012"
+    volumes:
+      - ./vits-icefall-zh-aishell3:/assets/vits-icefall-zh-aishell3:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:50012/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s

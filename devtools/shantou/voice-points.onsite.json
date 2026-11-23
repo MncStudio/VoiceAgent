@@ -1,0 +1,410 @@
+[
+  {
+    "title": "序章",
+    "target": {
+      "host": "192.168.112.2",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "公司简介",
+        "keywords": [
+          "公司简介"
+        ],
+        "point": "gsjj"
+      },
+      {
+        "title": "发展历程",
+        "keywords": [
+          "发展历程"
+        ],
+        "point": "fzlc"
+      },
+      {
+        "title": "企业荣誉",
+        "keywords": [
+          "企业荣誉"
+        ],
+        "point": "qyry"
+      },
+      {
+        "title": "企业文化",
+        "keywords": [
+          "企业文化"
+        ],
+        "point": "qywh"
+      },
+      {
+        "title": "组织架构",
+        "keywords": [
+          "组织架构"
+        ],
+        "point": "zzjg"
+      },
+      {
+        "title": "返回",
+        "keywords": [
+          "返回"
+        ],
+        "point": "back"
+      }
+    ]
+  },
+  {
+    "title": "投资建设",
+    "target": {
+      "host": "192.168.112.150",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "重点项目",
+        "keywords": [
+          "重点项目"
+        ],
+        "point": "INVEST_KEY_PROJECTS"
+      },
+      {
+        "title": "项目资料库",
+        "keywords": [
+          "项目资料库"
+        ],
+        "point": "INVEST_PROJECT_LIBRARY"
+      }
+    ]
+  },
+  {
+    "title": "人力资源",
+    "target": {
+      "host": "192.168.112.11",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "领导团队",
+        "keywords": [
+          "领导团队"
+        ],
+        "point": "leadership"
+      },
+      {
+        "title": "组织机构",
+        "keywords": [
+          "组织机构"
+        ],
+        "point": "organization"
+      },
+      {
+        "title": "人才队伍",
+        "keywords": [
+          "人才队伍"
+        ],
+        "point": "hr"
+      },
+      {
+        "title": "荣誉集锦",
+        "keywords": [
+          "荣誉集锦"
+        ],
+        "point": "honor"
+      },
+      {
+        "title": "人才建设",
+        "keywords": [
+          "人才建设"
+        ],
+        "point": "core"
+      },
+      {
+        "title": "返回",
+        "keywords": [
+          "返回"
+        ],
+        "point": "back"
+      }
+    ]
+  },
+  {
+    "title": "党建领航",
+    "target": {
+      "host": "192.168.112.12",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "党建工作",
+        "keywords": [
+          "党建工作"
+        ],
+        "point": "PARTY_WORK"
+      },
+      {
+        "title": "纪检工作",
+        "keywords": [
+          "纪检工作"
+        ],
+        "point": "DISCIPLINE"
+      },
+      {
+        "title": "工会工作",
+        "keywords": [
+          "工会工作"
+        ],
+        "point": "UNION"
+      },
+      {
+        "title": "企业文化",
+        "keywords": [
+          "企业文化"
+        ],
+        "point": "CULTURE"
+      },
+      {
+        "title": "团青工作",
+        "keywords": [
+          "团青工作"
+        ],
+        "point": "YOUTH"
+      },
+      {
+        "title": "融媒视窗",
+        "keywords": [
+          "融媒视窗"
+        ],
+        "point": "MEDIA"
+      },
+      {
+        "title": "返回当前页面的上一级",
+        "keywords": [
+          "返回当前页面的上一级"
+        ],
+        "point": "BACK"
+      }
+    ]
+  },
+  {
+    "title": "未来展望",
+    "target": {
+      "host": "192.168.112.13",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "主题宣传片",
+        "keywords": [
+          "主题宣传片"
+        ],
+        "point": "PLAY_VIDEO"
+      },
+      {
+        "title": "十五五发展规划",
+        "keywords": [
+          "十五五发展规划"
+        ],
+        "point": "OPEN_DOCUMENT"
+      },
+      {
+        "title": "返回首页",
+        "keywords": [
+          "返回首页"
+        ],
+        "point": "BACK"
+      }
+    ]
+  },
+  {
+    "title": "经营管控左",
+    "target": {
+      "host": "192.168.112.8",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "营业收入",
+        "keywords": [
+          "营业收入"
+        ],
+        "point": "JG_L_01"
+      },
+      {
+        "title": "公司股票动态",
+        "keywords": [
+          "公司股票动态",
+          "股票动态"
+        ],
+        "point": "JG_L_02"
+      },
+      {
+        "title": "资本市场核心指标",
+        "keywords": [
+          "资本市场核心指标",
+          "核心指标"
+        ],
+        "point": "JG_L_03"
+      },
+      {
+        "title": "荣誉展示",
+        "keywords": [
+          "荣誉展示"
+        ],
+        "point": "JG_L_04"
+      },
+      {
+        "title": "社会责任报告",
+        "keywords": [
+          "社会责任报告",
+          "责任报告"
+        ],
+        "point": "JG_L_05"
+      },
+      {
+        "title": "现代法人治理体系",
+        "keywords": [
+          "现代法人治理体系",
+          "治理体系"
+        ],
+        "point": "JG_L_06"
+      },
+      {
+        "title": "电力市场",
+        "keywords": [
+          "电力市场"
+        ],
+        "point": "JG_L_07"
+      },
+      {
+        "title": "煤炭市场",
+        "keywords": [
+          "煤炭市场"
+        ],
+        "point": "JG_L_08"
+      },
+      {
+        "title": "返回",
+        "keywords": [
+          "返回"
+        ],
+        "point": "JG_L_00"
+      }
+    ]
+  },
+  {
+    "title": "经营管控中",
+    "target": {
+      "host": "192.168.112.9",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "提质增效",
+        "keywords": [
+          "提质增效"
+        ],
+        "point": "JG_M_01"
+      },
+      {
+        "title": "生产经营指标",
+        "keywords": [
+          "生产经营指标"
+        ],
+        "point": "JG_M_02"
+      },
+      {
+        "title": "核心财务指标",
+        "keywords": [
+          "核心财务指标"
+        ],
+        "point": "JG_M_03"
+      },
+      {
+        "title": "财务团队建设",
+        "keywords": [
+          "财务团队建设"
+        ],
+        "point": "JG_M_04"
+      },
+      {
+        "title": "财务健康度指标",
+        "keywords": [
+          "财务健康度指标",
+          "健康度指标"
+        ],
+        "point": "JG_M_05"
+      },
+      {
+        "title": "财务工作荣誉展示",
+        "keywords": [
+          "财务工作荣誉展示",
+          "荣誉展示"
+        ],
+        "point": "JG_M_06"
+      },
+      {
+        "title": "返回",
+        "keywords": [
+          "返回"
+        ],
+        "point": "JG_M_00"
+      }
+    ]
+  },
+  {
+    "title": "经营管控右",
+    "target": {
+      "host": "192.168.112.10",
+      "port": 9999
+    },
+    "children": [
+      {
+        "title": "荣誉成果",
+        "keywords": [
+          "荣誉成果"
+        ],
+        "point": "JG_R_01"
+      },
+      {
+        "title": "智能矿山",
+        "keywords": [
+          "智能矿山"
+        ],
+        "point": "JG_R_02"
+      },
+      {
+        "title": "智慧电厂",
+        "keywords": [
+          "智慧电厂"
+        ],
+        "point": "JG_R_03"
+      },
+      {
+        "title": "综合能源",
+        "keywords": [
+          "综合能源"
+        ],
+        "point": "JG_R_04"
+      },
+      {
+        "title": "规章制度手册",
+        "keywords": [
+          "规章制度手册"
+        ],
+        "point": "JG_R_05"
+      },
+      {
+        "title": "法务合规审计获得荣誉",
+        "keywords": [
+          "法务合规审计获得荣誉",
+          "获得荣誉"
+        ],
+        "point": "JG_R_06"
+      },
+      {
+        "title": "返回",
+        "keywords": [
+          "返回"
+        ],
+        "point": "JG_R_00"
+      }
+    ]
+  }
+]

@@ -61,7 +61,7 @@ export function createProviders(c: Config): Providers {
     asr:
       c.PROVIDER === 'local'
         ? /^https?:\/\//u.test(c.LOCAL_ASR_URL)
-          ? new ParaformerHTTP(c.LOCAL_ASR_URL)
+          ? new ParaformerHTTP(c.LOCAL_ASR_URL, c.LOCAL_ASR_PREVIEW === 'true')
           : new FunASR(c.LOCAL_ASR_URL, parseHotwords(c.ASR_HOTWORDS))
         : new DashScopeASR(
             c.DASHSCOPE_WS_URL,

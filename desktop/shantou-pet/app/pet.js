@@ -5,6 +5,69 @@ let voice = false,
   start,
   moved = false;
 const stage = document.querySelector('.stage');
+const dialogue = document.createElement('section');
+dialogue.className = 'pet-dialogue';
+dialogue.innerHTML = `
+  <div class="pet-dialogue-copy">
+    <p id="pet-dialogue-text" role="status" aria-live="polite"></p>
+  </div>`;
+const dialogueCopy = dialogue.querySelector('.pet-dialogue-copy');
+const speechCaption = document.getElementById('speechCaption');
+const speechBubble = speechCaption.parentElement;
+dialogueCopy.append(speechCaption);
+speechBubble.remove();
+document.body.append(dialogue);
+const dialogueText = document.getElementById('pet-dialogue-text');
+let listening = false;
+let spokenAnswer = false;
+let interactionId;
+let captionsEnabled = localStorage.getItem('chaobao.captions') !== '0';
+function showDialogue(text, speaker = '') {
+  dialogueText.dataset.speaker = speaker;
+  dialogueText.textContent = text.trim();
+  dialogueCopy.scrollTop = 0;
+}
+addEventListener('avatar-dialogue', ({ detail: event }) => {
+  switch (event.type) {
+    case 'captions':
+      captionsEnabled = event.enabled;
+      if (!captionsEnabled) showDialogue('');
+      break;
+    case 'state':
+      if (listening && event.state === 'IDLE') showDialogue('');
+      listening = event.state === 'LISTENING';
+      break;
+    case 'voice-point':
+      if (event.status === 'sent' || event.status === 'failed') {
+        if (interactionId !== event.id) break;
+      } else {
+        interactionId = event.id;
+      }
+      desktop.recordInteraction(event);
+      break;
+    case 'transcript':
+      if (event.final && event.text.trim()) {
+        interactionId = undefined;
+        desktop.recordInteraction({ text: event.text });
+      }
+      if (captionsEnabled) showDialogue(event.text, event.final ? '你说' : '你说 · 识别中');
+      spokenAnswer = false;
+      break;
+    case 'utterance':
+      spokenAnswer = true;
+      showDialogue('');
+      break;
+    case 'done':
+      if (!spokenAnswer && captionsEnabled) showDialogue(event.text, '小能回答');
+      break;
+    case 'interrupted':
+      showDialogue('');
+      break;
+    case 'error':
+      showDialogue(event.message, '提示');
+      break;
+  }
+});
 const controls = document.createElement('div');
 controls.className = 'pet-controls';
 controls.innerHTML = `
@@ -28,6 +91,7 @@ addEventListener('avatar-voice-pending', (event) => {
 });
 addEventListener('avatar-voice', (event) => {
   voice = event.detail;
+  if (!voice) showDialogue('');
   mic.setAttribute('aria-pressed', String(voice));
   const text = voice ? '关闭麦克风' : '开启麦克风';
   mic.setAttribute('aria-label', text);
@@ -40,7 +104,7 @@ document.addEventListener('contextmenu', (event) => {
   desktop.openMenu();
 });
 document.addEventListener('mousemove', (event) => {
-  const interactive = dragging || !!event.target.closest('.stage, .hint, .pet-controls');
+  const interactive = dragging || !!event.target.closest('.stage, .pet-dialogue, .pet-controls');
   document.body.classList.toggle('interactive', interactive);
   const next = !interactive;
   if (ignore !== next) {
@@ -56,7 +120,7 @@ document.addEventListener('mouseleave', () => {
   }
 });
 stage.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0 || event.target.closest('.audio-status-icon, .audio-status-details'))
+  if (event.button !== 0 || event.target.closest('button, .audio-status-details'))
     return;
   start = { x: event.screenX, y: event.screenY };
   moved = false;

@@ -11,5 +11,7 @@ web/public/models/**
 web/public/vendor/**
 !web/public/vendor/.gitkeep
 *.log
+__pycache__/
+*.pyc
 desktop/shantou-pet/release/
 desktop/shantou-pet/app/assets/

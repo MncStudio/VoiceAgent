@@ -7,7 +7,7 @@
   <style>
     :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #183143; background: #eef4f6; }
     * { box-sizing: border-box; }
-    main { max-width: 34rem; margin: 6vh auto; padding: 1.5rem; background: #fff; border-radius: 1rem; border: 1px solid #ccdde4; }
+    main { max-width: 76rem; margin: 6vh auto; padding: 1.5rem; background: #fff; border-radius: 1rem; border: 1px solid #ccdde4; }
     h1 { margin: 0 0 .3rem; font-size: 1.6rem; }
     p { margin: .4rem 0 1.25rem; color: #415b6a; }
     label { display: block; margin: 1rem 0 .35rem; font-weight: 600; }
@@ -18,13 +18,22 @@
     button[value="1"] { background: #fff; color: #0b6481; }
     button:disabled { opacity: .6; cursor: wait; }
     output { display: block; margin-top: 1.25rem; padding: .75rem; background: #edf5f8; border-radius: .45rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    form, output { max-width: 34rem; }
+    h2 { margin: 2rem 0 .5rem; font-size: 1.2rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { padding: .65rem; border-bottom: 1px solid #dbe5eb; text-align: left; }
+    th { background: #edf5f8; white-space: nowrap; }
+    td code { display: block; overflow-wrap: anywhere; min-width: 16rem; font-size: .82rem; }
+    td button { min-height: 2rem; padding: .2rem .6rem; margin-top: .4rem; font-size: .8rem; }
     @media (max-width: 36rem) { main { margin: 1rem; } }
   </style>
 </head>
 <body>
 <main>
   <h1>数字人中控测试</h1>
-  <p>网页把指令交给现场服务器，由服务器发送 UDP。用它检查选中的数字人页面是否能收到唤醒或打断指令。</p>
+  <p>网页把指令交给现场服务器，由服务器发送 UDP。用它检查选中的数字人页面是否能收到唤醒、打断或字幕开关指令。</p>
+  <p>点击唤醒立即应答“我在”。聆听时点击“结束提问／打断”提交问题；思考或播报时点击则停止当前回答。</p>
   <p><a href="receive.html">查看服务器收到的 UDP</a></p>
   <form id="test">
     <label for="screen">目标屏幕</label>
@@ -43,10 +52,17 @@
     <input type="password" id="key" required autocomplete="off" placeholder="粘贴配置文件里的完整 HEX 指令">
     <div class="buttons">
       <button value="0" type="submit">唤醒</button>
-      <button value="1" type="submit">打断</button>
+      <button value="1" type="submit">结束提问／打断</button>
     </div>
+    <div class="buttons"><button value="on" type="submit">开启字幕</button><button value="off" type="submit">关闭字幕</button></div>
   </form>
   <output id="result" aria-live="polite">等待测试</output>
+  <h2>数字人全部点位 HEX 指令表</h2>
+  <p>UDP 目标 192.168.112.23，端口 8765。中控选择 HEX 发送模式。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>展位／工作站 IP</th><th>操作</th><th>点号</th><th>完整 HEX 指令</th></tr></thead>
+    <tbody id="commands"></tbody>
+  </table></div>
 </main>
 <script type="module">
   import { readKey } from './control-key.js';
@@ -54,6 +70,66 @@
   const screen = document.getElementById('screen');
   const result = document.getElementById('result');
   const buttons = form.querySelectorAll('button');
+  const keyInput = document.getElementById('key');
+  function readControlKey() {
+    const key = readKey(keyInput.value);
+    return /^[a-f0-9]{32}$/u.test(key) ? key : '';
+  }
+  function renderCommands() {
+    const rows = document.getElementById('commands');
+    rows.replaceChildren();
+    const key = readControlKey();
+    if (!key) {
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.textContent = '粘贴中控控制码后自动生成完整 HEX 指令。';
+      row.append(cell);
+      rows.append(row);
+      return;
+    }
+    [...screen.options].forEach((option, index) => {
+      const actions = [
+        { point: Number(option.value), label: '唤醒' },
+        { point: Number(option.value) + 1, label: '打断' },
+        { point: 73 + index * 2, label: '开启字幕' },
+        { point: 74 + index * 2, label: '关闭字幕' },
+      ];
+      actions.forEach(({ point, label }) => {
+        const hex = [...new TextEncoder().encode(point + ' ' + key)]
+          .map((byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+        const row = document.createElement('tr');
+        for (const text of [option.textContent, label, String(point)]) {
+          const cell = document.createElement('td');
+          cell.textContent = text;
+          row.append(cell);
+        }
+        const cell = document.createElement('td');
+        const code = document.createElement('code');
+        code.textContent = hex;
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.textContent = '复制 HEX';
+        copy.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(hex);
+            copy.textContent = '已复制';
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+            copy.textContent = '已选中，请复制';
+          }
+        });
+        cell.append(code, copy);
+        row.append(cell);
+        rows.append(row);
+      });
+    });
+  }
+  keyInput.addEventListener('input', renderCommands);
+  renderCommands();
   const errors = {
     screen_offline: '目标屏没有在线的数字人语音会话，请打开或刷新该屏页面。',
     multiple_sessions: '该工作站开了多个数字人页面，请只保留一个。',
@@ -61,13 +137,17 @@
   };
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const key = readKey(document.getElementById('key').value);
-    if (!/^[a-f0-9]{32}$/u.test(key)) {
+    const key = readControlKey();
+    if (!key) {
       result.textContent = '请从配置文件粘贴完整 HEX 指令，或输入 32 位控制码。';
       return;
     }
-    const point = Number(screen.value) + Number(event.submitter?.value ?? 0);
-    const title = `点号 ${point} · ${screen.selectedOptions[0].textContent} · ${point % 2 ? '唤醒' : '打断'}`;
+    const action = event.submitter?.value ?? '0';
+    const captions = action === 'on' || action === 'off';
+    const point = captions
+      ? 73 + screen.selectedIndex * 2 + (action === 'off' ? 1 : 0)
+      : Number(screen.value) + Number(action);
+    const title = `点号 ${point} · ${screen.selectedOptions[0].textContent} · ${captions ? (action === 'on' ? '开启字幕' : '关闭字幕') : (point % 2 ? '唤醒' : '打断')}`;
     buttons.forEach((button) => button.disabled = true);
     result.textContent = title + '\n正在发送…';
     try {

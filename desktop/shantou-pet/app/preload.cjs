@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld(
     saveSettings: (value) => ipcRenderer.invoke('pet:save-settings', value),
     revokeMicrophone: () => ipcRenderer.invoke('pet:revoke-microphone'),
     openSettings: () => ipcRenderer.send('pet:open-settings'),
+    recordInteraction: (value) => ipcRenderer.send('pet:interaction', value),
     openMenu: () => ipcRenderer.send('pet:menu'),
     passthrough: (value) => ipcRenderer.send('pet:passthrough', value === true),
     beginDrag: () => ipcRenderer.send('pet:begin-drag'),

@@ -1,9 +1,25 @@
 import '../net.js';
 import type { ASRProvider, ASRStream, Transcript } from './types.js';
 
+let activePreviews = 0;
+
 /** 将当前端侧 VAD 分段的 16kHz PCM 送入现场 Paraformer HTTP /transcribe。 */
 export class ParaformerHTTP implements ASRProvider {
-  constructor(private url: string) {}
+  constructor(
+    private url: string,
+    private livePreview = false,
+  ) {}
+
+  private async transcribe(pcm: Buffer, signal: AbortSignal) {
+    const form = new FormData();
+    form.set('file', new Blob([wav(pcm)], { type: 'audio/wav' }), 'speech.wav');
+    const response = await fetch(this.url, { method: 'POST', body: form, signal });
+    if (!response.ok) throw new Error(`Paraformer HTTP 识别失败（HTTP ${response.status}）。`);
+    const result = await response.json();
+    if (typeof result.text !== 'string')
+      throw new Error('Paraformer HTTP 返回格式异常，缺少 text。');
+    return result.text.trim();
+  }
 
   async open(
     onResult: (value: Transcript) => void,
@@ -17,6 +33,8 @@ export class ParaformerHTTP implements ASRProvider {
       requests = 0,
       closed = false;
     let queue = Promise.resolve();
+    let preview: AbortController | undefined;
+    let previewSize = 0;
     const close = () => {
       closed = true;
       chunks = [];
@@ -25,7 +43,7 @@ export class ParaformerHTTP implements ASRProvider {
       signal.removeEventListener('abort', close);
     };
     signal.addEventListener('abort', close, { once: true });
-    return {
+    const stream: ASRStream = {
       batch: true,
       get pending() {
         return requests > 0;
@@ -42,6 +60,8 @@ export class ParaformerHTTP implements ASRProvider {
       },
       finish: (utteranceId) => {
         if (closed || !size) return;
+        preview?.abort();
+        previewSize = 0;
         const pcm = Buffer.concat(chunks, size);
         chunks = [];
         size = 0;
@@ -49,21 +69,13 @@ export class ParaformerHTTP implements ASRProvider {
         queue = queue
           .then(async () => {
             if (closed) return;
-            const form = new FormData();
-            form.set('file', new Blob([wav(pcm)], { type: 'audio/wav' }), 'speech.wav');
-            const response = await fetch(this.url, {
-              method: 'POST',
-              body: form,
-              signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
-            });
-            if (!response.ok)
-              throw new Error(`Paraformer HTTP 识别失败（HTTP ${response.status}）。`);
-            const result = await response.json();
-            if (typeof result.text !== 'string')
-              throw new Error('Paraformer HTTP 返回格式异常，缺少 text。');
-            if (!closed && result.text.trim())
+            const text = await this.transcribe(
+              pcm,
+              AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]),
+            );
+            if (!closed && text)
               onResult({
-                text: result.text.trim(),
+                text,
                 final: true,
                 ...(utteranceId ? { utteranceId } : {}),
               });
@@ -80,6 +92,30 @@ export class ParaformerHTTP implements ASRProvider {
       },
       close,
     };
+    if (this.livePreview) {
+      stream.preview = (onText) => {
+        // 每累积约 0.8 秒音频才尝试一次，长句降低请求频率。
+        const intervalBytes = Math.max(25600, Math.floor(size / 6));
+        if (closed || requests || preview || activePreviews >= 3 || size - previewSize < intervalBytes) return;
+        const controller = new AbortController();
+        preview = controller;
+        activePreviews++;
+        previewSize = size;
+        const signal = AbortSignal.any([abort.signal, controller.signal, AbortSignal.timeout(3000)]);
+        void this.transcribe(Buffer.concat(chunks, size), signal)
+          .then((text) => {
+            if (!signal.aborted && text) onText(text);
+          })
+          .catch(() => {
+            // 预览失败时保留当前字幕，句末照常识别。
+          })
+          .finally(() => {
+            activePreviews--;
+            if (preview === controller) preview = undefined;
+          });
+      };
+    }
+    return stream;
   }
 }
 
