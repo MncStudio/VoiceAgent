@@ -80,8 +80,10 @@ async function holdAnswer(answer?: string) {
   return { ...h, drain };
 }
 describe('独立扩音器的播报收音隔离', () => {
-  it('我在及尾音不进识别，晚到的“我装/我家”失效；播完八秒仍可提问', async () => {
-    const { c, events, streams, asked } = setup();
+  it('我在播报期间隔离收音，播完立即接收问题首音', async () => {
+    const { c, events, streams, asked, audio } = setup();
+    let drain!: () => void;
+    audio.drain.mockImplementationOnce(() => new Promise<void>((resolve) => { drain = resolve; }));
     c.handle({ type: 'wake', source: 'button' });
     await vi.advanceTimersByTimeAsync(350);
     expect(events).toContainEqual({ type: 'input-gate', active: true });
@@ -96,11 +98,15 @@ describe('独立扩音器的播报收音隔离', () => {
     expect(streams[0].write).toHaveBeenCalledTimes(count);
     expect(c.ring.snapshot()).toHaveLength(0);
     expect(asked).toEqual([]);
-    await vi.advanceTimersByTimeAsync(600);
+    drain();
+    await vi.advanceTimersByTimeAsync(0);
     expect(events).toContainEqual({ type: 'input-gate', active: false });
     expect(streams).toHaveLength(2);
     expect(streams[1].write.mock.calls[0][0]).toHaveLength(0);
     streams[0].result({ text: '我家', final: true });
+    const firstAudio = Buffer.alloc(6400, 3);
+    c.ingest(firstAudio);
+    expect(streams[1].write).toHaveBeenLastCalledWith(firstAudio);
     await vi.advanceTimersByTimeAsync(8000);
     expect(c.state).toBe('LISTENING');
     streams[1].result({ text: '六加六等于多少', final: true });
@@ -112,7 +118,7 @@ describe('独立扩音器的播报收音隔离', () => {
     c.handle({ type: 'wake', source: 'kws' });
     await vi.advanceTimersByTimeAsync(10);
     streams[0].result({ text: '你好小能，帮我查询', final: true });
-    await vi.advanceTimersByTimeAsync(1400);
+    await vi.advanceTimersByTimeAsync(350);
     expect(streams).toHaveLength(2);
     expect(asked).toEqual([]);
     c.handle({ type: 'vad', speaking: true, target: false });

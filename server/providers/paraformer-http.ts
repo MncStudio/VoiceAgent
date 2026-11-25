@@ -35,6 +35,8 @@ export class ParaformerHTTP implements ASRProvider {
     let queue = Promise.resolve();
     let preview: AbortController | undefined;
     let previewSize = 0;
+    let previousPreview = '';
+    let displayedPreview = '';
     const close = () => {
       closed = true;
       chunks = [];
@@ -62,6 +64,7 @@ export class ParaformerHTTP implements ASRProvider {
         if (closed || !size) return;
         preview?.abort();
         previewSize = 0;
+        previousPreview = displayedPreview = '';
         const pcm = Buffer.concat(chunks, size);
         chunks = [];
         size = 0;
@@ -94,8 +97,8 @@ export class ParaformerHTTP implements ASRProvider {
     };
     if (this.livePreview) {
       stream.preview = (onText) => {
-        // 每累积约 0.8 秒音频才尝试一次，长句降低请求频率。
-        const intervalBytes = Math.max(25600, Math.floor(size / 6));
+        // 短句起步后加密采样，较长片段逐步放慢。
+        const intervalBytes = previewSize === 0 ? 9600 : Math.max(5760, Math.floor(size / 8));
         if (closed || requests || preview || activePreviews >= 3 || size - previewSize < intervalBytes) return;
         const controller = new AbortController();
         preview = controller;
@@ -104,7 +107,17 @@ export class ParaformerHTTP implements ASRProvider {
         const signal = AbortSignal.any([abort.signal, controller.signal, AbortSignal.timeout(3000)]);
         void this.transcribe(Buffer.concat(chunks, size), signal)
           .then((text) => {
-            if (!signal.aborted && text) onText(text);
+            if (signal.aborted || !text) return;
+            // 句尾标点随分段变化，去掉后再比较共同前缀。
+            const current = text.replace(/[\s\p{P}]+$/u, '');
+            if (current.length < 2) return;
+            let shared = 0;
+            while (shared < current.length && current[shared] === previousPreview[shared]) shared++;
+            const candidate = current.slice(0, shared).trimEnd();
+            previousPreview = current;
+            if (candidate.length < Math.max(2, displayedPreview.length) || candidate === displayedPreview) return;
+            displayedPreview = candidate;
+            onText(candidate);
           })
           .catch(() => {
             // 预览失败时保留当前字幕，句末照常识别。

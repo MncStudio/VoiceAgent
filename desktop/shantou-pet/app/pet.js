@@ -4,28 +4,37 @@ let voice = false,
   ignore,
   start,
   moved = false;
+const settings = await desktop.getSettings();
 const stage = document.querySelector('.stage');
 const dialogue = document.createElement('section');
 dialogue.className = 'pet-dialogue';
 dialogue.innerHTML = `
+  <div class="pet-dialogue-sweep" aria-hidden="true"></div>
+  <span class="pet-dialogue-speaker" aria-hidden="true"></span>
   <div class="pet-dialogue-copy">
     <p id="pet-dialogue-text" role="status" aria-live="polite"></p>
   </div>`;
+const speakerLabel = dialogue.querySelector('.pet-dialogue-speaker');
 const dialogueCopy = dialogue.querySelector('.pet-dialogue-copy');
 const speechCaption = document.getElementById('speechCaption');
 const speechBubble = speechCaption.parentElement;
 dialogueCopy.append(speechCaption);
 speechBubble.remove();
 document.body.append(dialogue);
+// 每段播报字幕从第一行开始，避免继承上一段的可视位置。
+const captionObserver = new MutationObserver(() => { dialogueCopy.scrollTop = 0; });
+captionObserver.observe(speechCaption, { childList: true });
+addEventListener('pagehide', () => captionObserver.disconnect(), { once: true });
 const dialogueText = document.getElementById('pet-dialogue-text');
 let listening = false;
 let spokenAnswer = false;
 let interactionId;
 let captionsEnabled = localStorage.getItem('chaobao.captions') !== '0';
-function showDialogue(text, speaker = '') {
-  dialogueText.dataset.speaker = speaker;
-  dialogueText.textContent = text.trim();
-  dialogueCopy.scrollTop = 0;
+function showDialogue(text, speaker = '', followEnd = false) {
+  const message = text.trim();
+  speakerLabel.dataset.speaker = message ? speaker : '';
+  dialogueText.textContent = message;
+  dialogueCopy.scrollTop = followEnd ? dialogueCopy.scrollHeight : 0;
 }
 addEventListener('avatar-dialogue', ({ detail: event }) => {
   switch (event.type) {
@@ -50,7 +59,8 @@ addEventListener('avatar-dialogue', ({ detail: event }) => {
         interactionId = undefined;
         desktop.recordInteraction({ text: event.text });
       }
-      if (captionsEnabled) showDialogue(event.text, event.final ? '你说' : '你说 · 识别中');
+      if (captionsEnabled)
+        showDialogue(event.text, event.final ? '你说' : '你说 · 识别中', true);
       spokenAnswer = false;
       break;
     case 'utterance':
@@ -104,7 +114,8 @@ document.addEventListener('contextmenu', (event) => {
   desktop.openMenu();
 });
 document.addEventListener('mousemove', (event) => {
-  const interactive = dragging || !!event.target.closest('.stage, .pet-dialogue, .pet-controls');
+  const interactive =
+    settings.linux || dragging || !!event.target.closest('.stage, .pet-dialogue, .pet-controls');
   document.body.classList.toggle('interactive', interactive);
   const next = !interactive;
   if (ignore !== next) {
@@ -144,6 +155,31 @@ const end = () => {
 stage.addEventListener('pointerup', end);
 stage.addEventListener('pointercancel', end);
 stage.addEventListener('lostpointercapture', end);
-const settings = await desktop.getSettings();
 document.documentElement.style.setProperty('--pet-scale', settings.scale);
+if (settings.linux) {
+  // X11 cannot forward hover events through an ignored window. Shape it around
+  // the visible controls, robot and dialogue so those regions remain clickable.
+  const regions = [
+    ...stage.querySelectorAll('.robot, .baseWrap, .audio-status-details'),
+    controls,
+    dialogue,
+  ];
+  const updateShape = () => {
+    const rects = [];
+    for (const region of regions) {
+      const rect = region.getBoundingClientRect();
+      const x = Math.max(0, Math.floor(rect.left));
+      const y = Math.max(0, Math.floor(rect.top));
+      const width = Math.min(innerWidth, Math.ceil(rect.right)) - x;
+      const height = Math.min(innerHeight, Math.ceil(rect.bottom)) - y;
+      if (width > 0 && height > 0) rects.push({ x, y, width, height });
+    }
+    desktop.windowShape(rects);
+  };
+  const observer = new ResizeObserver(updateShape);
+  for (const region of regions) observer.observe(region);
+  addEventListener('resize', updateShape);
+  addEventListener('pagehide', () => observer.disconnect(), { once: true });
+  updateShape();
+}
 if (settings.autoListen && settings.microphoneGranted) command('enable');

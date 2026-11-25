@@ -6,6 +6,7 @@ const baseImg = document.getElementById('baseImg');
 const log = (...args) => console.log('[AI头像]', ...args);
 const desktop = !!globalThis.petDesktop;
 if (desktop) document.documentElement.classList.add('desktop');
+const kylinDesktop = desktop && (await globalThis.petDesktop.getSettings()).linux;
 const robot = document.getElementById('robot');
 const rig = new RobotRig(robot);
 let agent;
@@ -287,7 +288,13 @@ async function init() {
     throw new Error(`语音 SDK 加载失败：${error.message}`, { cause: error });
   });
   if (disposed) return;
-  agent = new ChaobaoAssistant({ baseUrl, screenAvatar });
+  agent = new ChaobaoAssistant({
+    baseUrl, screenAvatar, guardLocalWakePlayback: kylinDesktop, stableSpeech: kylinDesktop,
+  });
+  if (kylinDesktop) {
+    const { installPlaybackDiagnostics } = await import('/desktop/playback-diagnostics.js');
+    installPlaybackDiagnostics(globalThis.petDesktop, agent);
+  }
   agent.on('state', renderState);
   agent.on('voice', (enabled) => {
     if (enabled) failed = false;
@@ -301,7 +308,15 @@ async function init() {
     renderAudioStatus();
     setAwake(true);
   });
-  agent.on('level', setLevel);
+  let pendingWakeCaption;
+  agent.on('level', (level) => {
+    setLevel(level);
+    if (pendingWakeCaption && level >= 0.04) {
+      const { event, expiresAt } = pendingWakeCaption;
+      pendingWakeCaption = undefined;
+      if (performance.now() < expiresAt) subtitleChannel.postMessage(event);
+    }
+  });
   agent.on('audio', ({ level }) => {
     if (agent.state === 'LISTENING' || agent.state === 'CANDIDATE') rig.setInputLevel(level);
   });
@@ -313,6 +328,15 @@ async function init() {
   agent.on('event', (event) => {
     if (desktop) dispatchEvent(new CustomEvent('avatar-dialogue', { detail: event }));
     if (!['captions', 'ack', 'utterance', 'alignment', 'interrupted', 'error', 'state'].includes(event.type)) return;
+    if (kylinDesktop && event.type === 'ack') {
+      // 控制消息先到，等扬声器接收的远端音轨有声后再显示唤醒字幕。
+      pendingWakeCaption = { event, expiresAt: performance.now() + 6000 };
+      return;
+    }
+    if (
+      ['utterance', 'interrupted', 'error'].includes(event.type) ||
+      (event.type === 'state' && event.state === 'IDLE')
+    ) pendingWakeCaption = undefined;
     if (event.type === 'captions') {
       captionsEnabled = event.enabled;
       localStorage.setItem('chaobao.captions', captionsEnabled ? '1' : '0');
@@ -320,7 +344,10 @@ async function init() {
     subtitleChannel.postMessage(event);
   });
   agent.on('voice', (enabled) => {
-    if (!enabled) subtitleChannel.postMessage({ type: 'interrupted' });
+    if (!enabled) {
+      pendingWakeCaption = undefined;
+      subtitleChannel.postMessage({ type: 'interrupted' });
+    }
   });
   agent.on('transcript', ({ text, final }) => log(final ? '用户说:' : '识别中:', text));
   agent.on('delta', ({ text }) => log('回复增量:', text));

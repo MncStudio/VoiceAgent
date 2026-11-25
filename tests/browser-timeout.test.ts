@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantClient } from '../web/src/client';
 vi.mock('../web/src/audio', () => ({ MicrophonePipeline: class {} }));
-vi.mock('../web/src/endpoint', () => ({ serviceUrl: (s: string) => s }));
+vi.mock('../web/src/endpoint', () => ({
+  serviceUrl: (s: string) => s,
+  socketUrl: (s: string) => s,
+}));
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -60,5 +63,41 @@ describe('旧浏览器录音超时兼容', () => {
       method: 'DELETE',
     });
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('本机唤醒播报隔离', () => {
+  it.each([true, false])('服务端提前解除隔离时按客户端设置处理（%s）', async (guard) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ id: 'test' }) })));
+    class Socket {
+      onopen?: () => void;
+      onmessage?: (message: { data: string }) => void;
+      constructor() { setTimeout(() => this.onopen?.(), 0); }
+      close() {}
+      emit(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
+    }
+    vi.stubGlobal('WebSocket', Socket);
+    const client = new AssistantClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), false, false, vi.fn(), guard);
+    const setInputBlocked = vi.fn();
+    Object.assign(client, { pipeline: { setInputBlocked } });
+    const connected = client.connect();
+    await vi.advanceTimersByTimeAsync(1);
+    await connected;
+    const socket = client['ws'] as unknown as Socket;
+    socket.emit({ type: 'input-gate', active: true });
+    socket.emit({ type: 'ack', text: '我在请说' });
+    socket.emit({ type: 'input-gate', active: false });
+    expect(setInputBlocked).toHaveBeenLastCalledWith(guard, false);
+    if (guard) {
+      const now = performance.now();
+      client['updateWakePlayback'](0.2, now + 500);
+      client['updateWakePlayback'](0, now + 600);
+      expect(setInputBlocked).toHaveBeenLastCalledWith(true, false);
+      client['updateWakePlayback'](0, now + 700);
+      expect(setInputBlocked).toHaveBeenLastCalledWith(false, false);
+    }
+    Object.assign(client, { pipeline: undefined });
+    await client.close();
   });
 });

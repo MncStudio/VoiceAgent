@@ -126,7 +126,28 @@ body.interactive .pet-controls {
 .pet-controls {
   z-index: 2;
 }
+@property --caption-accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #48eaff;
+}
+@property --caption-glow {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #007ed7;
+}
+@property --caption-panel {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #082946;
+}
 .pet-dialogue {
+  --caption-accent: #48eaff;
+  --caption-glow: #007ed7;
+  --caption-panel: #082946;
+  --caption-cut: polygon(0 20px, 20px 0, 100% 0, 100% calc(100% - 30px),
+    calc(100% - 30px) 100%, 0 100%);
+  isolation: isolate;
   position: absolute;
   top: 24px;
   left: 22px;
@@ -134,47 +155,90 @@ body.interactive .pet-controls {
   height: 184px;
   display: flex;
   flex-direction: column;
-  padding: 18px 108px 14px 47px;
+  padding: 17px 108px 15px 44px;
   color: #fff;
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 .pet-dialogue:not(:has(#pet-dialogue-text:not(:empty), #speechCaption:not([hidden]))) {
   display: none;
 }
-.pet-dialogue::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  transform: skewX(5deg);
-  border: 2px solid #249cff;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #145380d9, #09263cc2 55%, #061b2c99);
-  box-shadow: inset 0 0 13px 1px #1a9ff1, -6px 6px 0 1px #34b7ff62, 0 0 10px #419bffc4;
-}
+.pet-dialogue::before,
 .pet-dialogue::after {
   content: '';
   position: absolute;
-  top: 28px;
-  left: 24px;
-  width: 9px;
-  height: 9px;
-  transform: rotate(45deg);
-  background: #0088ec;
-  box-shadow: 6px -6px #c058ba;
+  clip-path: var(--caption-cut);
   pointer-events: none;
+}
+.pet-dialogue::before {
+  inset: 0;
+  z-index: -3;
+  background:
+    linear-gradient(90deg, #fff 0, var(--caption-accent) 22%, transparent 65%) 0 0 / 100% 2px no-repeat,
+    linear-gradient(160deg, var(--caption-accent), #215079 38%, var(--caption-panel) 62%, var(--caption-accent));
+}
+.pet-dialogue::after {
+  inset: 2px;
+  z-index: -2;
+  background:
+    linear-gradient(var(--caption-accent), var(--caption-accent)) 23px 45px / 2px 27px no-repeat,
+    linear-gradient(90deg, var(--caption-accent), transparent) right 37px bottom 7px / 106px 2px no-repeat,
+    repeating-linear-gradient(90deg, #9fdcff12 0 1px, transparent 1px 19px) right / 110px 100% no-repeat,
+    repeating-linear-gradient(0deg, #9fdcff12 0 1px, transparent 1px 19px) right / 110px 100% no-repeat,
+    linear-gradient(120deg, var(--caption-panel), #051425f2 55%, #08162dcc);
+  box-shadow: inset 0 0 22px var(--caption-glow);
+}
+.pet-dialogue-sweep {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  clip-path: var(--caption-cut);
+  pointer-events: none;
+}
+.pet-dialogue-sweep::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 155px;
+  background:
+    radial-gradient(ellipse at center, #fff 0, var(--caption-accent) 25%, transparent 71%) top / 100% 5px no-repeat,
+    radial-gradient(ellipse at center, var(--caption-accent), transparent 71%) bottom / 100% 4px no-repeat,
+    linear-gradient(90deg, transparent, color-mix(in srgb, var(--caption-accent) 18%, transparent) 70%, transparent);
+  transform: translateX(-100%) skewX(-18deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-dialogue {
+    animation: caption-open 440ms cubic-bezier(.22, .8, .3, 1) both;
+    transition: --caption-accent 500ms ease, --caption-glow 500ms ease, --caption-panel 500ms ease;
+  }
+  .pet-dialogue-sweep::before {
+    animation: caption-sweep 2800ms cubic-bezier(.2, .45, .75, .9) infinite;
+  }
+}
+@keyframes caption-open {
+  0% { clip-path: inset(44% 94% 44% 0); opacity: .25; }
+  44% { clip-path: inset(0 64% 0 0); opacity: 1; }
+  100% { clip-path: inset(0); opacity: 1; }
+}
+@keyframes caption-sweep {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  60%, 100% { transform: translateX(420%) skewX(-18deg); }
 }
 .pet-dialogue-copy {
   flex: 1;
+  min-height: 0;
+  max-height: 3lh;
   overflow: auto;
   font-size: 24px;
-  scrollbar-width: thin;
-  line-height: 1.48;
+  scrollbar-width: none;
+  line-height: 36px;
   letter-spacing: .025em;
   text-shadow: 0 1px 3px #051322;
   overflow-wrap: anywhere;
   text-align: left;
   user-select: text;
+}
+.pet-dialogue-copy::-webkit-scrollbar {
+  display: none;
 }
 .pet-dialogue-copy > p,
 .pet-dialogue-copy > #speechCaption {
@@ -197,29 +261,56 @@ body.interactive .pet-controls {
   text-align: inherit;
 }
 
-.pet-dialogue-copy > p[data-speaker]:not([data-speaker='']):not(:empty)::before,
-.pet-dialogue #speechCaption:not([hidden])::before {
-  display: block;
-  width: max-content;
-  margin-bottom: 5px;
-  padding: 1px 8px;
-  border: 1px solid #88d9f3;
-  border-radius: 5px;
-  background: #0a4665;
-  color: #fff;
-  font-size: 13px;
+.pet-dialogue-speaker {
+  display: none;
+  align-self: flex-start;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 7px;
+  color: var(--caption-accent);
+  font-size: 14px;
   font-weight: 650;
   line-height: 1.5;
-  letter-spacing: 0;
 }
-.pet-dialogue-copy > p[data-speaker]::before {
+.pet-dialogue-speaker[data-speaker]:not([data-speaker='']),
+.pet-dialogue:has(#speechCaption:not([hidden])) .pet-dialogue-speaker {
+  display: flex;
+}
+.pet-dialogue-speaker::before {
   content: attr(data-speaker);
 }
-.pet-dialogue-copy > p[data-speaker='小能回答']::before,
-.pet-dialogue #speechCaption:not([hidden])::before {
-  border-color: #bfc6ff;
-  background: #383c79;
+.pet-dialogue-speaker::after {
+  content: '';
+  width: 18px;
+  height: 13px;
+  background:
+    linear-gradient(currentColor, currentColor) 0 center / 2px 34% no-repeat,
+    linear-gradient(currentColor, currentColor) 4px center / 2px 68% no-repeat,
+    linear-gradient(currentColor, currentColor) 8px center / 2px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) 12px center / 2px 68% no-repeat,
+    linear-gradient(currentColor, currentColor) 16px center / 2px 34% no-repeat;
+  filter: drop-shadow(0 0 4px currentColor);
 }
-.pet-dialogue #speechCaption:not([hidden])::before {
+.pet-dialogue:has(.pet-dialogue-speaker[data-speaker='小能回答'], #speechCaption:not([hidden])) {
+  --caption-accent: #aebaff;
+  --caption-glow: #5858ef;
+  --caption-panel: #1c2552;
+}
+.pet-dialogue-speaker[data-speaker='你说 · 识别中']::after,
+.pet-dialogue:has(#speechCaption:not([hidden])) .pet-dialogue-speaker::after {
+  animation: caption-signal 850ms ease-in-out infinite alternate;
+}
+@keyframes caption-signal {
+  from { transform: scaleY(.45); opacity: .65; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-dialogue-speaker[data-speaker='你说 · 识别中']::after,
+  .pet-dialogue:has(#speechCaption:not([hidden])) .pet-dialogue-speaker::after {
+    animation: none;
+  }
+}
+.pet-dialogue:has(#speechCaption:not([hidden])) .pet-dialogue-speaker::before {
   content: '小能回答';
 }

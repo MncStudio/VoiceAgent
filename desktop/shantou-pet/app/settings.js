@@ -4,7 +4,9 @@ const current = await api.getSettings();
 $('server').value = current.serverUrl;
 $('scale').value = current.scale;
 $('top').checked = current.alwaysOnTop;
-$('login').checked = current.launchAtLogin;
+$('top').disabled = current.linux;
+$('login').closest('.row').hidden = !current.canSetLaunchAtLogin;
+$('login').checked = current.canSetLaunchAtLogin && current.launchAtLogin;
 $('listen').checked = current.autoListen;
 $('settings-form').addEventListener('submit', async (event) => {
   event.preventDefault();

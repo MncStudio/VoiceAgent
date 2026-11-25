@@ -1,6 +1,6 @@
 import type { MicrophoneAccess, PlaybackAccess, WorkstationAudioStatus } from '../../shared/audio-access';
 import type { MicTestResult } from '../../shared/mic-test';
-import { Room, RoomEvent, Track, createLocalAudioTrack, LocalAudioTrack } from 'livekit-client';
+import { Room, RoomEvent, Track, createLocalAudioTrack, LocalAudioTrack, type RemoteTrack } from 'livekit-client';
 import type { ClientEvent, ServerEvent } from '../../shared/protocol';
 import { MicrophonePipeline, type AudioStatus } from './audio';
 import { serviceUrl, socketUrl } from './endpoint';
@@ -43,6 +43,17 @@ export type AppConfig = {
   playbackWakeInterrupt?: boolean;
   playbackInputTailMs?: number;
 };
+export type PlaybackStats = {
+  id?: string;
+  playback: 'playing' | 'paused' | 'waiting' | 'no-track';
+  packetsLost?: number;
+  packetsReceived?: number;
+  jitter?: number;
+  jitterBufferDelay?: number;
+  jitterBufferEmittedCount?: number;
+  concealedSamples?: number;
+  totalSamplesReceived?: number;
+};
 export class AssistantClient {
   private id?: string;
   private ws?: WebSocket;
@@ -53,6 +64,7 @@ export class AssistantClient {
   private elements = new Set<HTMLMediaElement>();
   private context?: AudioContext;
   private analyser?: AnalyserNode;
+  private remoteAudio?: { track: RemoteTrack; element: HTMLMediaElement };
   private volume = 1;
   private ducked = false;
   private closed = false;
@@ -73,6 +85,7 @@ export class AssistantClient {
   private stoppedTurns = new Set<string>();
   private inputBlocked = false;
   private wakeDetectionOnly = false;
+  private wakePlayback?: { releasedAt?: number; lastSoundAt?: number };
   constructor(
     private onEvent: (e: ServerEvent) => void,
     private onAudio: (s: AudioStatus) => void,
@@ -82,7 +95,36 @@ export class AssistantClient {
     private external = false,
     private screenAvatar = false,
     private onAccess: (state: { microphone?: MicrophoneAccess; playback?: PlaybackAccess }) => void = () => {},
+    private guardLocalWakePlayback = false,
+    private stableSpeech = false,
   ) {}
+  private applyInputGate() {
+    const localHold = !!this.wakePlayback;
+    this.pipeline?.setInputBlocked(this.inputBlocked || localHold, this.wakeDetectionOnly && !localHold);
+  }
+  private updateInputGate(active: boolean, wakeAllowed = false) {
+    this.inputBlocked = active;
+    this.wakeDetectionOnly = active && wakeAllowed;
+    if (active) this.wakePlayback = undefined;
+    else if (this.wakePlayback) this.wakePlayback.releasedAt = performance.now();
+    this.applyInputGate();
+  }
+  private updateWakePlayback(level: number, now = performance.now()) {
+    const pending = this.wakePlayback;
+    if (!pending) return;
+    if (level >= 0.025) pending.lastSoundAt = now;
+    if (pending.releasedAt === undefined) return;
+    const wait = now - pending.releasedAt;
+    // 本机声卡可能晚于服务端播放完毕。正常情况等本机声轨安静，
+    // 音轨没声或被设备断开时用有限超时兜底，避免麦克风一直关着。
+    if (
+      wait >= 4500 ||
+      (pending.lastSoundAt === undefined ? wait >= 1300 : now - pending.lastSoundAt >= 180)
+    ) {
+      this.wakePlayback = undefined;
+      this.applyInputGate();
+    }
+  }
   /** 正在（或即将）播报的句子里是否包含该词，用于识别命令词 / 唤醒词的回声误触发。 */
   private echoing(word: string) {
     const now = performance.now();
@@ -97,6 +139,7 @@ export class AssistantClient {
       body: JSON.stringify({
         external: this.external,
         ...(this.screenAvatar ? { screenAvatar: true } : {}),
+        ...(this.stableSpeech ? { stableSpeech: true } : {}),
       }),
     });
     const result = await response.json();
@@ -106,9 +149,7 @@ export class AssistantClient {
     this.ws.onmessage = ({ data }) => {
       const event = JSON.parse(data) as ServerEvent;
       if (event.type === 'input-gate') {
-        this.inputBlocked = event.active;
-        this.wakeDetectionOnly = event.active && !!event.wakeAllowed;
-        this.pipeline?.setInputBlocked(event.active, this.wakeDetectionOnly);
+        this.updateInputGate(event.active, !!event.wakeAllowed);
       }
       if ('turnId' in event && event.turnId && this.stoppedTurns.has(event.turnId)) {
         if (event.type === 'interrupted') this.onEvent(event);
@@ -129,6 +170,8 @@ export class AssistantClient {
       if (event.type === 'ack') {
         // 打断后播放处于静音状态，应答前恢复音量。
         this.stopped = false;
+        if (this.guardLocalWakePlayback && this.inputBlocked && !this.wakeDetectionOnly)
+          this.wakePlayback = {};
         this.setVolume(this.ducked ? 0.2 : 1);
       }
       if (event.type === 'interrupted') {
@@ -188,11 +231,14 @@ export class AssistantClient {
       };
     });
     this.ticker = setInterval(() => {
+      let level = 0;
       if (this.analyser && !this.stopped) {
         const data = new Float32Array(this.analyser.fftSize);
         this.analyser.getFloatTimeDomainData(data);
-        this.onLevel(Math.min(1, Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length) * 5));
+        level = Math.min(1, Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length) * 5);
+        this.onLevel(level);
       }
+      this.updateWakePlayback(level);
       if (this.activeTurn && !this.stopped) {
         let heard = 0;
         for (const u of this.utterances)
@@ -250,11 +296,35 @@ export class AssistantClient {
     this.elements.forEach((e) => {
       e.volume = 0;
     });
+    if (this.wakePlayback) {
+      this.wakePlayback = undefined;
+      this.applyInputGate();
+    }
   }
   async workstationAudioStatus(signal?: AbortSignal): Promise<WorkstationAudioStatus> {
     const response = await fetch(serviceUrl(`/api/sessions/${this.id}/audio-status`), { signal });
     if (!response.ok) throw new Error('工作站音频状态查询失败');
     return response.json();
+  }
+  async samplePlayback(): Promise<PlaybackStats> {
+    const remote = this.remoteAudio;
+    if (!remote) return { playback: 'no-track' };
+    const { track, element } = remote;
+    const report = await track.getRTCStatsReport();
+    if (remote !== this.remoteAudio) return { playback: 'no-track' };
+    const playback = element.paused ? 'paused' : element.readyState < 3 ? 'waiting' : 'playing';
+    const inbound = [...(report?.values() ?? [])].find((item) => item.type === 'inbound-rtp');
+    const result: PlaybackStats = { playback };
+    if (inbound) {
+      result.id = inbound.id;
+      for (const key of [
+        'packetsLost', 'packetsReceived', 'jitter', 'jitterBufferDelay',
+        'jitterBufferEmittedCount', 'concealedSamples', 'totalSamplesReceived',
+      ] as const) {
+        if (Number.isFinite(inbound[key])) result[key] = inbound[key];
+      }
+    }
+    return result;
   }
   async enableVoice(config: AppConfig, deviceId?: string) {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -303,6 +373,7 @@ export class AssistantClient {
         element.volume = this.volume;
         document.body.appendChild(element);
         this.elements.add(element);
+        this.remoteAudio = { track, element };
         element.addEventListener('playing', () => playback('allowed'));
         void element.play().then(
           () => playback('allowed'),
@@ -320,6 +391,9 @@ export class AssistantClient {
         this.analyser = this.context!.createAnalyser();
         this.analyser.fftSize = 512;
         source.connect(this.analyser);
+      });
+      this.room.on(RoomEvent.TrackUnsubscribed, (track) => {
+        if (this.remoteAudio?.track === track) this.remoteAudio = undefined;
       });
       this.room.on(RoomEvent.Disconnected, () => {
         if (!this.closed && !this.disabling) this.onLost();
@@ -348,7 +422,7 @@ export class AssistantClient {
           microphone: config.microphone,
         },
       );
-      this.pipeline.setInputBlocked(this.inputBlocked, this.wakeDetectionOnly);
+      this.applyInputGate();
       const processed = await this.pipeline.start(
         new MediaStream([this.mic.mediaStreamTrack]),
         config.assets,
@@ -399,6 +473,8 @@ export class AssistantClient {
   }
   private async disableVoice() {
     this.disabling = true;
+    this.wakePlayback = undefined;
+    this.remoteAudio = undefined;
     await this.pipeline?.close();
     this.pipeline = undefined;
     this.publishedMic?.stop();

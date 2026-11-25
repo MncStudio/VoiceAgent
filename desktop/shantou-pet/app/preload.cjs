@@ -9,10 +9,18 @@ contextBridge.exposeInMainWorld(
     recordInteraction: (value) => ipcRenderer.send('pet:interaction', value),
     openMenu: () => ipcRenderer.send('pet:menu'),
     passthrough: (value) => ipcRenderer.send('pet:passthrough', value === true),
+    windowShape: (rects) => ipcRenderer.send('pet:window-shape', rects),
     beginDrag: () => ipcRenderer.send('pet:begin-drag'),
     move: () => ipcRenderer.send('pet:move'),
     endDrag: () => ipcRenderer.send('pet:end-drag'),
     voiceChanged: (value) => ipcRenderer.send('pet:voice-changed', value === true),
+    onPlaybackDiagnostic: (handler) => {
+      const listener = (_event, command, id) => handler(command, id);
+      ipcRenderer.on('pet:playback-diagnostic', listener);
+      return () => ipcRenderer.removeListener('pet:playback-diagnostic', listener);
+    },
+    finishPlaybackDiagnostic: (id, report) =>
+      ipcRenderer.send('pet:playback-diagnostic-result', id, report),
     onVoiceCommand: (handler) => {
       const listener = (_event, command) => {
         if (['enable', 'disable', 'stop'].includes(command)) handler(command);

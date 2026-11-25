@@ -11,6 +11,9 @@
     main { width: min(100%, 560px); padding: clamp(24px, 6vw, 44px); border: 1px solid #c5dbe9; border-radius: 20px; background: #fff; box-shadow: 0 14px 48px #24476014; }
     img { display: block; width: 76px; height: auto; margin-bottom: 12px; }
     h1 { margin: 0; font-size: clamp(24px, 5vw, 32px); line-height: 1.3; }
+    h2 { margin: 0; font-size: 20px; }
+    section { margin-top: 24px; }
+    section + section { border-top: 1px solid #dce8f1; padding-top: 20px; }
     p { margin: 10px 0 20px; color: #446079; }
     a { display: inline-block; padding: 13px 20px; border-radius: 9px; background: #0b59a3; color: #fff; font-weight: 650; text-decoration: none; }
     a:hover { background: #08447e; }
@@ -29,19 +32,27 @@
   <main>
     <img src="/ai-avatar/ai-avatar.svg" alt="" width="76">
     <h1>陕投数字人客户端下载</h1>
-    <p>最新版 1.0.10 · Windows 10 / 11 x64 · 约 107 MB</p>
-    <a id="download" href="/windows-download/Shantou-Pet-1.0.10-x64-Setup.exe" download
-       data-size="112677646" data-sha256="d12305840566295cc56abe2c4e716a3b85ee7cb534c6ed5b008b93fb5580a070">下载最新版安装包</a>
-    <progress id="download-progress" aria-label="安装包下载进度" hidden></progress>
-    <p id="download-status" role="status" hidden></p>
-    <p><a class="secondary-link" href="/windows-download/Shantou-Pet-1.0.10-x64-Setup.exe">直接下载安装包</a></p>
-    <ol>
-      <li>在系统托盘右键点击数字人图标，选择「退出陕投数字人」。</li>
-      <li>运行下载的安装包，选择原安装目录覆盖安装。</li>
-      <li>安装完成后打开新版数字人。</li>
-    </ol>
+    <section aria-labelledby="windows-title">
+      <h2 id="windows-title">Windows</h2>
+      <p>1.0.14 · Windows 10 / 11 x64 · 约 107 MB</p>
+      <a id="download" href="/windows-download/Shantou-Pet-1.0.14-x64-Setup.exe" download
+         data-size="112679655" data-sha256="d07c9b6ccf7faad8af4f27efbc2f6da602fc9cc6a241042c76edddd66f0e468c">下载 Windows 安装包</a>
+      <progress id="download-progress" aria-label="安装包下载进度" hidden></progress>
+      <p id="download-status" role="status" hidden></p>
+      <p><a class="secondary-link" href="/windows-download/Shantou-Pet-1.0.14-x64-Setup.exe">直接下载安装包</a></p>
+      <ol>
+        <li>在系统托盘右键点击数字人图标，选择「退出陕投数字人」。</li>
+        <li>运行下载的安装包，选择原安装目录覆盖安装。</li>
+        <li>安装完成后打开新版数字人。</li>
+      </ol>
+    </section>
+    <section aria-labelledby="kylin-title">
+      <h2 id="kylin-title">银河麒麟</h2>
+      <p>1.0.20 · 桌面 V10 SP1（2503）· x86_64 · 约 96 MB</p>
+      <a href="/windows-download/Shantou-Pet-1.0.20-kylin-amd64.deb" download>下载麒麟安装包（.deb）</a>
+      <p>下载后用系统软件包安装器打开，安装完成后从应用菜单打开「陕投数字人」。在服务设置中可开启「登录桌面后自动启动」。</p>
+    </section>
     <p>如果浏览器显示「不安全」，请联系现场管理员确认并信任<a class="secondary-link" href="/shantou-ca.crt">现场站点证书</a>，再重新打开下载页。</p>
-    <p>麒麟系统版计划支持，暂未发布。</p>
   </main>
   <script>
     const download = document.getElementById('download');

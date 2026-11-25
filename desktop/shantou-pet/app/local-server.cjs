@@ -77,6 +77,7 @@ async function startLocalServer(getSettings, root = __dirname) {
     ['/pet/base.svg', 'assets/avatar/base.svg'],
     ['/desktop/pet.css', 'pet.css'],
     ['/desktop/pet.js', 'pet.js'],
+    ['/desktop/playback-diagnostics.js', 'playback-diagnostics.js'],
     ['/desktop/settings.html', 'settings.html'],
     ['/desktop/settings.js', 'settings.js'],
   ]);

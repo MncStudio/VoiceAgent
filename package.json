@@ -24,6 +24,7 @@
     "desktop:install": "npm --prefix desktop/shantou-pet ci",
     "desktop:dev": "npm --prefix desktop/shantou-pet start",
     "desktop:build:win": "npm --prefix desktop/shantou-pet run build:win",
+    "desktop:build:kylin": "npm --prefix desktop/shantou-pet run build:kylin",
     "test:audio-browser": "node scripts/check-browser-audio.mjs"
   },
   "dependencies": {

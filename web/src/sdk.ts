@@ -22,6 +22,10 @@ export type ChaobaoOptions = {
   external?: boolean;
   /** 展厅数字人页面，允许按受信任网关识别的工作站 IP 接收中控点位。 */
   screenAvatar?: boolean;
+  /** 按本机回放进度隔离唤醒应答的回声。 */
+  guardLocalWakePlayback?: boolean;
+  /** 回答预缓冲，优先保证语音连续播放。 */
+  stableSpeech?: boolean;
   /** 超宝服务地址，如 https://chaobao.example.com 或 /chaobao；缺省为当前页面同源。 */
   baseUrl?: string;
   /** 断线后自动重连（默认 true）。 */
@@ -91,6 +95,8 @@ export class ChaobaoAssistant {
       rememberVoice: false,
       external: false,
       screenAvatar: false,
+      guardLocalWakePlayback: false,
+      stableSpeech: false,
       ...options,
     };
     setServiceBase(this.options.baseUrl);
@@ -199,6 +205,8 @@ export class ChaobaoAssistant {
       this.options.external,
       this.options.screenAvatar,
       (status) => this.emit('audioAccess', status),
+      this.options.guardLocalWakePlayback,
+      this.options.stableSpeech,
     );
   }
   /** 建立对话会话（文字即可用）；重复调用会复用已有连接。 */
@@ -253,6 +261,10 @@ export class ChaobaoAssistant {
   }
   async workstationAudioStatus(signal?: AbortSignal): Promise<WorkstationAudioStatus | undefined> {
     if (this.options.screenAvatar) return this.client?.workstationAudioStatus(signal);
+  }
+  /** 当前音轨接收及播放状态，仅在调用时读取。 */
+  async samplePlayback() {
+    return this.client?.samplePlayback();
   }
   async toggleVoice() {
     if (this.voice) await this.disableVoice();

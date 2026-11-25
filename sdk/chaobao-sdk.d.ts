@@ -83,11 +83,26 @@ export type AppConfig = {
   assets: { kws: boolean; vad: boolean; speaker: boolean };
 };
 export type ServerEvent = { type: string; [key: string]: unknown };
+export type PlaybackStats = {
+  id?: string;
+  playback: 'playing' | 'paused' | 'waiting' | 'no-track';
+  packetsLost?: number;
+  packetsReceived?: number;
+  jitter?: number;
+  jitterBufferDelay?: number;
+  jitterBufferEmittedCount?: number;
+  concealedSamples?: number;
+  totalSamplesReceived?: number;
+};
 export type ChaobaoOptions = {
   /** 业务问答由宿主处理，通过 question 事件和 appendAnswer 回传正文。 */
   external?: boolean;
   /** 展厅数字人页面，允许按受信任网关识别的工作站 IP 接收中控点位。 */
   screenAvatar?: boolean;
+  /** 按本机回放进度隔离唤醒应答的回声。 */
+  guardLocalWakePlayback?: boolean;
+  /** 回答预缓冲，优先保证语音连续播放。 */
+  stableSpeech?: boolean;
   /** 超宝服务地址，如 https://chaobao.example.com 或 /chaobao；缺省为当前页面同源。 */
   baseUrl?: string;
   /** 断线自动重连，默认 true。 */
@@ -139,6 +154,7 @@ export declare class ChaobaoAssistant {
   disableVoice(): Promise<void>;
   toggleVoice(): Promise<void>;
   workstationAudioStatus(signal?: AbortSignal): Promise<WorkstationAudioStatus | undefined>;
+  samplePlayback(): Promise<PlaybackStats | undefined>;
   /** 点按唤醒 */
   wake(): Promise<void>;
   sendText(text: string): Promise<void>;

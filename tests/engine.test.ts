@@ -57,10 +57,41 @@ const flush = async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 describe('真实会话编排', () => {
+  it('清除实时字幕和最终问题开头带标点的唤醒应答回声', async () => {
+    vi.useFakeTimers();
+    const question = '我在陕投工作，请介绍一下集团。';
+    const onVoiceQuestion = vi.fn();
+    let preview = '我在。';
+    let result!: (value: Transcript) => void;
+    const { c, events } = harness(undefined, true, {
+      wakeAck: ['我在请说'], playbackInputGuard: true, onVoiceQuestion,
+    }, undefined, {
+      async open(onResult) {
+        result = onResult;
+        return { write() {}, finish() {}, close() {}, preview: (show) => show(preview) };
+      },
+    });
+    c.handle({ type: 'wake', source: 'button' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(events).toContainEqual({ type: 'ack', text: '我在请说' });
+    c.handle({ type: 'vad', speaking: true, target: false });
+    c.ingest(Buffer.alloc(9600));
+    result({ text: '请说。', final: true });
+    expect(events.some(event => event.type === 'transcript' && event.text)).toBe(false);
+    preview = `我在，请说。 ${question}`;
+    c.ingest(Buffer.alloc(9600));
+    expect(events).toContainEqual({ type: 'transcript', text: question, final: false });
+    result({ text: preview, final: true });
+    c.handle({ type: 'vad', speaking: false, target: false });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(onVoiceQuestion).toHaveBeenCalledExactlyOnceWith(question, expect.any(Function));
+    expect(events).toContainEqual({ type: 'transcript', text: question, final: true });
+  });
+
   it('说话时显示 HTTP 临时字幕，句末才提交正式识别结果', async () => {
     const trigger = vi.fn();
     const request = vi.fn(async () =>
-      Response.json({ text: request.mock.calls.length === 1 ? '介绍一下' : '介绍一下集团' }),
+      Response.json({ text: request.mock.calls.length <= 2 ? '介绍一下' : '介绍一下集团' }),
     );
     vi.stubGlobal('fetch', request);
     const { c, events } = harness(undefined, false, { onVoiceQuestion: trigger }, undefined,
@@ -69,7 +100,10 @@ describe('真实会话编排', () => {
     c.handle({ type: 'wake', source: 'button' });
     await flush();
     c.handle({ type: 'vad', speaking: true, target: false });
-    c.ingest(Buffer.alloc(25600));
+    c.ingest(Buffer.alloc(9600));
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    await flush();
+    c.ingest(Buffer.alloc(6400));
     await vi.waitFor(() => expect(events).toContainEqual({
       type: 'transcript', text: '介绍一下', final: false,
     }));
@@ -80,7 +114,7 @@ describe('真实会话编排', () => {
       type: 'transcript', text: '介绍一下集团', final: true,
     }));
     expect(trigger).toHaveBeenCalledExactlyOnceWith('介绍一下集团', expect.any(Function));
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(3);
   });
 
   it('语音问题命中规则后发出 UDP 并继续回答，临时转写和文字输入不发包', async () => {
@@ -202,6 +236,25 @@ describe('真实会话编排', () => {
     } finally {
       finish();
     }
+  });
+
+  it('稳定播报模式给短句也预留缓冲，合成完成就开播', async () => {
+    vi.useFakeTimers();
+    const { c, events } = harness(
+      { async *chat() { yield '现在开始测试。'; } },
+      true,
+      { stableSpeech: true },
+      { async *synth() {
+        yield Buffer.alloc(480);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        yield Buffer.alloc(480);
+      } },
+    );
+    c.handle({ type: 'text', text: '测试' });
+    await vi.advanceTimersByTimeAsync(399);
+    expect(events.some(event => event.type === 'utterance')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(events.some(event => event.type === 'utterance')).toBe(true);
   });
 
   it('提问后先说请稍等，再播回答，打断时取消等待提示', async () => {

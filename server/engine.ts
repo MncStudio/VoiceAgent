@@ -99,7 +99,7 @@ export class Conversation {
   /** 当前应答播完的时刻；回答的语音排在应答之后播放。 */
   private ackDone?: Promise<void>;
   private waitingForAck = false;
-  private inputGate?: { token: number; id: string; label: string; wakeAllowed: boolean };
+  private inputGate?: { token: number; id: string; label: string; wakeAllowed: boolean; tailMs: number };
   private inputGateToken = 0;
   private inputGateRelease?: Promise<void>;
   private isolatedWake?: AbortController;
@@ -165,6 +165,7 @@ export class Conversation {
       thinkingAck?: string;
       onVoiceQuestion?: (text: string, report: (result: VoicePointResult) => void) => void;
       longTtsPrebuffer?: boolean;
+      stableSpeech?: boolean;
       /** 每次提问都要先唤醒：关闭回答后的免唤醒追问，以及回答中本人开口即打断。 */
       wakeRequired?: boolean;
       /** 句子明显没说完（“帮我查询”）时，停顿多久才当作说完；默认 3000ms。 */
@@ -222,12 +223,12 @@ export class Conversation {
   private get listenMs() {
     return this.opts.listenMs ?? 6000;
   }
-  private blockInput(label: string, allowWake = false) {
+  private blockInput(label: string, allowWake = false, tailMs = this.opts.playbackInputTailMs ?? 1000) {
     if (!this.opts.playbackInputGuard) return undefined;
     const token = ++this.inputGateToken;
     this.inputGateRelease = undefined;
     const wakeAllowed = allowWake && this.opts.playbackWakeInterrupt !== false;
-    this.inputGate = { token, id: randomUUID(), label, wakeAllowed };
+    this.inputGate = { token, id: randomUUID(), label, wakeAllowed, tailMs };
     this.closeProbe(true, '播报开始，已隔离扩音器回录');
     this.closeRecognizer();
     this.ring.clear();
@@ -258,7 +259,7 @@ export class Conversation {
     if (this.inputGateRelease) return this.inputGateRelease;
     const gate = this.inputGate;
     const release = (async () => {
-      await delay(this.opts.playbackInputTailMs ?? 1000);
+      await (gate.tailMs > 0 ? delay(gate.tailMs) : undefined);
       if (this.disposed || this.inputGate?.token !== token) return;
       this.isolatedWake?.abort();
       this.inputGate = undefined;
@@ -371,7 +372,7 @@ export class Conversation {
         const controller = new AbortController();
         this.acking = controller;
         this.ackEcho = text;
-        const inputToken = this.blockInput(`唤醒应答：${text}`);
+        const inputToken = this.blockInput(`唤醒应答：${text}`, false, 0);
         this.emit({ type: 'ack', text });
         this.emit({
           type: 'metrics',
@@ -572,7 +573,7 @@ export class Conversation {
         stream.preview?.((text) => {
           if (this.asr !== stream || this.utteranceId !== utteranceId || this.inputGate ||
               this.state !== 'LISTENING' || !this.userSpeaking || this.candidate) return;
-          const partial = stripWake(text, this.wakeWords).trim();
+          const partial = this.stripAckEcho(stripWake(text, this.wakeWords)).trim();
           if (partial && !isBackchannel(partial)) {
             this.emit({ type: 'transcript', text: this.committed + partial, final: false });
           }
@@ -655,6 +656,21 @@ export class Conversation {
   private preRoll(minimum = 700) {
     if (!this.speechAt) return minimum;
     return Math.min(3000, Math.max(minimum, performance.now() - this.speechAt + 400));
+  }
+  private stripAckEcho(text: string) {
+    const echo = this.ackEcho.replace(/[\s\p{P}]/gu, '');
+    if (!echo) return text;
+    let matched = 0;
+    // 用原文的位置裁掉回声，保留用户问题的标点。
+    for (const part of text.matchAll(/[^\s\p{P}]/gu)) {
+      if (!echo.startsWith(part[0], matched)) break;
+      matched += part[0].length;
+      if (matched === echo.length)
+        return text.slice(part.index + part[0].length).replace(/^[\s\p{P}]+/u, '');
+    }
+    // 分段转写有时只返回“我在”或“请说”。
+    const compact = text.replace(/[\s\p{P}]/gu, '');
+    return compact.length >= 2 && (echo.startsWith(compact) || echo.endsWith(compact)) ? '' : text;
   }
   private interrupt(reason: string, heard?: number) {
     // 手动结束提问后等待识别结果时，再点停止不再丢弃这一轮问题。
@@ -1111,9 +1127,7 @@ export class Conversation {
     this.lastResultAt = performance.now();
     this.lastRaw = raw;
     if (this.finishingQuestion) {
-      let clean = stripWake(raw, this.wakeWords).trim();
-      if (this.ackEcho && clean.startsWith(this.ackEcho))
-        clean = clean.slice(this.ackEcho.length).trim();
+      const clean = this.stripAckEcho(stripWake(raw, this.wakeWords)).trim();
       if (clean && !isBackchannel(clean)) {
         this.transcript = this.committed + clean;
         this.lastFinal = final;
@@ -1194,12 +1208,7 @@ export class Conversation {
       this.armNoSpeech(this.listenMs);
       return;
     }
-    if (this.ackEcho) {
-      // 应答“我在”的残余回声被识别进来时去掉，不当成用户的话。
-      const echo = this.ackEcho.replace(/[，。,.!！?？\s]/g, '');
-      const head = clean.replace(/^[，。,.!！?？\s]+/, '');
-      if (head.startsWith(echo)) clean = head.slice(echo.length).replace(/^[，。,.!！?？\s]+/, '');
-    }
+    clean = this.stripAckEcho(clean);
     if (!clean.trim() || isBackchannel(clean)) {
       if (this.state === 'LISTENING') this.armNoSpeech(this.listenMs);
       return;
@@ -2008,8 +2017,8 @@ export class Conversation {
         };
         let bytes = 0;
         for await (const frame of prebufferSpeech(frames(), signal, () =>
-          this.opts.longTtsPrebuffer === true &&
-          speechCharacters >= 30,
+          this.opts.stableSpeech === true ||
+          (this.opts.longTtsPrebuffer === true && speechCharacters >= 30),
         )) {
           if (generation !== this.generation) return;
           const { job, pcm, first } = frame;

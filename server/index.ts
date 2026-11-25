@@ -326,6 +326,7 @@ app.post('/api/sessions', (req, res) => {
       },
       followupMs: config.FOLLOWUP_MS,
       wakeRequired: config.WAKE_REQUIRED === 'true',
+      stableSpeech: config.PROVIDER === 'local' && req.body?.stableSpeech === true,
       longTtsPrebuffer:
         config.PROVIDER === 'local' && config.LOCAL_TTS_LONG_PREBUFFER === 'true',
       missLog: config.WAKE_MISS_LOG === 'true',

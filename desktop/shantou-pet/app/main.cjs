@@ -9,10 +9,14 @@ const {
   session,
   dialog,
   shell,
+  clipboard,
 } = require('electron');
 const path = require('node:path');
 const { readSettings, editSettings, writeSettings, clampPosition } = require('./config.cjs');
 const { startLocalServer } = require('./local-server.cjs');
+const { linuxLoginEnabled, setLinuxLogin } = require('./linux-login.cjs');
+const linux = process.platform === 'linux';
+const windows = process.platform === 'win32';
 
 if (!app.isPackaged && process.env.SHANTOU_PET_DATA_DIR)
   app.setPath('userData', path.resolve(process.env.SHANTOU_PET_DATA_DIR));
@@ -20,6 +24,8 @@ const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
 let pet, preferences, tray, bridge, settings, settingsFile, saveTimer, drag, permissionPrompt;
 let lastInteraction;
+let playbackDiagnostic;
+let diagnosticId = 0;
 let quitting = false,
   voice = false,
   microphoneAllowed = false;
@@ -45,8 +51,10 @@ function publicSettings() {
   const { serverUrl, alwaysOnTop, launchAtLogin, autoListen, scale } = settings;
   return {
     serverUrl,
-    alwaysOnTop,
-    launchAtLogin,
+    alwaysOnTop: linux || alwaysOnTop,
+    launchAtLogin: linux && app.isPackaged ? linuxLoginEnabled() : launchAtLogin,
+    canSetLaunchAtLogin: app.isPackaged && (linux || (windows && !process.env.PORTABLE_EXECUTABLE_FILE)),
+    linux,
     autoListen,
     scale,
     microphoneGranted: microphoneAllowed,
@@ -62,7 +70,11 @@ function showPet() {
   if (!pet || pet.isDestroyed()) return;
   const at = position();
   pet.setPosition(at.x, at.y);
-  pet.show();
+  if (linux) pet.showInactive();
+  else pet.show();
+}
+function applyPetStacking() {
+  if (!linux) pet.setAlwaysOnTop(settings.alwaysOnTop, windows ? 'screen-saver' : 'floating');
 }
 function voiceCommand(command) {
   pet?.webContents.send('pet:voice-command', command);
@@ -97,6 +109,38 @@ function showLastInteraction() {
     buttons: ['关闭'],
   });
 }
+function finishPlaybackDiagnostic(report) {
+  if (!playbackDiagnostic) return;
+  clearTimeout(playbackDiagnostic.timeout);
+  playbackDiagnostic = undefined;
+  updateTray();
+  void dialog.showMessageBox({
+    title: '播放诊断',
+    message: report ? '播放诊断已完成' : '播放诊断中断',
+    detail: report
+      ? '复制报告后可以发给技术人员。报告只含性能数据。'
+      : '本次未收到采样结果，请在语音连接后重新开始。',
+    buttons: report ? ['复制诊断报告', '关闭'] : ['关闭'],
+    cancelId: report ? 1 : 0,
+  }).then(({ response }) => {
+    if (report && response === 0)
+      clipboard.writeText(`客户端 ${app.getVersion()} · Electron ${process.versions.electron}\n${report}`);
+  });
+}
+function togglePlaybackDiagnostic() {
+  if (!pet || pet.isDestroyed()) return;
+  if (playbackDiagnostic) {
+    pet.webContents.send('pet:playback-diagnostic', 'stop', playbackDiagnostic.id);
+    return;
+  }
+  const id = ++diagnosticId;
+  playbackDiagnostic = {
+    id,
+    timeout: setTimeout(() => finishPlaybackDiagnostic(), 35000),
+  };
+  pet.webContents.send('pet:playback-diagnostic', 'start', id);
+  updateTray();
+}
 function menu() {
   return Menu.buildFromTemplate([
     { label: '显示数字人', click: showPet },
@@ -113,16 +157,22 @@ function menu() {
     {
       label: '始终置顶',
       type: 'checkbox',
-      checked: settings.alwaysOnTop,
+      checked: linux || settings.alwaysOnTop,
+      enabled: !linux,
       click: (item) => {
         settings.alwaysOnTop = item.checked;
-        pet?.setAlwaysOnTop(item.checked);
+        applyPetStacking();
         persist();
         updateTray();
       },
     },
     { label: '服务设置…', click: openPreferences },
     { label: '查看最近一次交互', click: showLastInteraction },
+    ...(linux ? [{
+      label: playbackDiagnostic ? '结束播放诊断并查看' : '开始播放诊断（25 秒）',
+      enabled: voice || !!playbackDiagnostic,
+      click: togglePlaybackDiagnostic,
+    }] : []),
     {
       label: '重新连接',
       click: () => {
@@ -138,7 +188,9 @@ function menu() {
 }
 function updateTray() {
   if (!tray) return;
-  tray.setToolTip(voice ? '陕投数字人 · 麦克风已开启' : '陕投数字人 · 麦克风未开启');
+  tray.setToolTip(playbackDiagnostic
+    ? '陕投数字人 · 正在采集播放诊断'
+    : voice ? '陕投数字人 · 麦克风已开启' : '陕投数字人 · 麦克风未开启');
   tray.setContextMenu(menu());
 }
 function secureWindow(win) {
@@ -208,13 +260,19 @@ if (single)
         skipTaskbar: true,
         maximizable: false,
         fullscreenable: false,
-        alwaysOnTop: settings.alwaysOnTop,
+        alwaysOnTop: linux || settings.alwaysOnTop,
+        // X11 keeps a non-focusable window above managed windows on each workspace.
+        focusable: !linux,
         show: false,
         title: '陕投数字人',
         webPreferences: webPreferences(),
       });
       secureWindow(pet);
-      pet.setIgnoreMouseEvents(true, { forward: true });
+      applyPetStacking();
+      pet.on('show', () => {
+        if (linux || (windows && settings.alwaysOnTop)) pet.moveTop();
+      });
+      if (!linux) pet.setIgnoreMouseEvents(true, { forward: true });
       pet.once('ready-to-show', () => pet.showInactive());
       pet.on('move', () => {
         clearTimeout(saveTimer);
@@ -292,11 +350,13 @@ if (single)
             previous = settings;
           if (next.launchAtLogin && process.env.PORTABLE_EXECUTABLE_FILE)
             return { ok: false, error: '便携版不支持开机启动，请使用安装版。' };
+          if (linux && app.isPackaged && next.launchAtLogin !== linuxLoginEnabled())
+            setLinuxLogin(next.launchAtLogin);
+          if (windows && app.isPackaged)
+            app.setLoginItemSettings({ openAtLogin: next.launchAtLogin });
           settings = { ...settings, ...next };
-          if (process.platform === 'win32' && app.isPackaged)
-            app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin });
           persist();
-          pet.setAlwaysOnTop(settings.alwaysOnTop);
+          applyPetStacking();
           pet.setSize(size().width, size().height);
           showPet();
           if (
@@ -348,6 +408,10 @@ if (single)
       ipcMain.on('pet:menu', (event) => {
         if (isLocal(event, pet)) menu().popup({ window: pet });
       });
+      ipcMain.on('pet:playback-diagnostic-result', (event, id, report) => {
+        if (!linux || !isLocal(event, pet) || !playbackDiagnostic || id !== playbackDiagnostic.id) return;
+        finishPlaybackDiagnostic(typeof report === 'string' && report.length <= 16000 ? report : undefined);
+      });
       ipcMain.on('pet:voice-changed', (event, enabled) => {
         if (isLocal(event, pet)) {
           voice = enabled === true;
@@ -355,8 +419,18 @@ if (single)
         }
       });
       ipcMain.on('pet:passthrough', (event, value) => {
-        if (isLocal(event, pet) && !drag)
+        if (!linux && isLocal(event, pet) && !drag)
           pet.setIgnoreMouseEvents(value === true, { forward: true });
+      });
+      ipcMain.on('pet:window-shape', (event, rects) => {
+        if (!linux || !isLocal(event, pet) || !Array.isArray(rects) || rects.length > 8) return;
+        const { width, height } = pet.getContentBounds();
+        const shape = rects.filter((rect) =>
+          rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) &&
+          rect.x >= 0 && rect.y >= 0 && rect.width > 0 && rect.height > 0 &&
+          rect.x + rect.width <= width && rect.y + rect.height <= height
+        );
+        if (shape.length) pet.setShape(shape);
       });
       ipcMain.on('pet:begin-drag', (event) => {
         if (!isLocal(event, pet)) return;
@@ -399,6 +473,7 @@ app.on('window-all-closed', () => {});
 app.on('before-quit', () => {
   quitting = true;
   clearTimeout(saveTimer);
+  clearTimeout(playbackDiagnostic?.timeout);
   if (pet && !pet.isDestroyed() && settingsFile) {
     const [x, y] = pet.getPosition();
     settings.position = { x, y };

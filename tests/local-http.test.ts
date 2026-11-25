@@ -7,6 +7,30 @@ import { CosyVoiceLocal } from '../server/providers/local';
 
 afterEach(() => vi.unstubAllGlobals());
 describe('现场 HTTP 语音接口', () => {
+  it('预览从开头开始只发布相邻两次识别共同确认的文字', async () => {
+    const request = vi.fn(async () => Response.json({
+      text: ['介绍', '介绍人力滋', '介绍人力资源', '介绍人力资源。'][request.mock.calls.length - 1],
+    }));
+    vi.stubGlobal('fetch', request);
+    const render = vi.fn();
+    const final = vi.fn();
+    const stream = await new ParaformerHTTP('http://asr.test/transcribe', true)
+      .open(final, vi.fn(), new AbortController().signal);
+    try {
+      for (let step = 1; step <= 3; step++) {
+        stream.write(Buffer.alloc(9600));
+        stream.preview?.(render);
+        await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(step));
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(render.mock.calls.map(([text]) => text)).toEqual(['介绍', '介绍人力']);
+      expect(final).not.toHaveBeenCalled();
+      stream.finish();
+      await vi.waitFor(() => expect(final).toHaveBeenCalledWith({ text: '介绍人力资源。', final: true }));
+    } finally {
+      stream.close();
+    }
+  });
   it('每次提交冻结语音片段编号，晚到的 HTTP 结果保留原编号', async () => {
     vi.stubGlobal(
       'fetch',
