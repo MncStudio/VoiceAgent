@@ -3,12 +3,13 @@ import type { MicrophoneAccess, PlaybackAccess, WorkstationAudioStatus } from '.
  * 超宝 SDK：把唤醒、VAD、声纹、LiveKit 音频和对话协议封装成与框架无关的类，
  * 宿主页面（Vue / React / 原生）只负责界面，用事件驱动形象、字幕和按钮。
  */
-import type { AssistantState, ServerEvent } from '../../shared/protocol';
+import type { AssistantState, ServerEvent, ToolProgress } from '../../shared/protocol';
 import type { AudioStatus } from './audio';
 import { AssistantClient, type AppConfig } from './client';
 import { serviceUrl, setServiceBase } from './endpoint';
+import type { CaptionPosition } from './caption-playback';
 
-export type { AssistantState, ServerEvent, AudioStatus, AppConfig };
+export type { AssistantState, ServerEvent, ToolProgress, AudioStatus, AppConfig };
 export type ChaobaoConnection = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
 export type ChaobaoMessage = {
   id: string;
@@ -26,6 +27,9 @@ export type ChaobaoOptions = {
   guardLocalWakePlayback?: boolean;
   /** 回答预缓冲，优先保证语音连续播放。 */
   stableSpeech?: boolean;
+  /** 请求语音回答携带可渲染的图表。 */
+  answerCharts?: boolean;
+  followSpokenCaptions?: boolean;
   /** 超宝服务地址，如 https://chaobao.example.com 或 /chaobao；缺省为当前页面同源。 */
   baseUrl?: string;
   /** 断线后自动重连（默认 true）。 */
@@ -37,9 +41,10 @@ export type ChaobaoOptions = {
   rememberVoice?: boolean;
 };
 export type ChaobaoEventMap = {
+  tool: ToolProgress & { type: 'tool'; turnId: string };
   question: { turnId: string; text: string };
   /** 助手状态：IDLE 待命 / CANDIDATE 疑似唤醒 / LISTENING 聆听 / THINKING 思考 / SPEAKING 回答 / INTERRUPT 打断。 */
-  state: { state: AssistantState; followupUntil?: number };
+  state: { state: AssistantState; followupUntil?: number; interaction?: 'wake-required' | 'followup' | 'listening' | 'confirming' | 'thinking' | 'speaking' | 'interrupted' | 'playback' | 'paused'; serverNow?: number };
   /** 用户语音的实时转写；final=true 时这句话已结束（同时会进入 messages）。 */
   transcript: { text: string; final: boolean };
   /** 对话记录有变化（整份快照，可直接赋给响应式变量）。 */
@@ -48,6 +53,8 @@ export type ChaobaoEventMap = {
   delta: { turnId: string; text: string };
   /** 一轮回答结束。 */
   done: { turnId: string; text: string };
+  /** Approximate sentence range in the answer, or null when playback stops. */
+  captionPosition: CaptionPosition | null;
   /** 正在播报的音量 0~1，可驱动数字人口型。 */
   level: number;
   /** 端侧模型状态与麦克风音量（level 0~1）。 */
@@ -60,6 +67,7 @@ export type ChaobaoEventMap = {
   wake: { chime: boolean };
   notice: string;
   error: string;
+  connectionError: string;
   /** 首音频等耗时指标（毫秒）。 */
   metrics: { name: string; ms: number };
   /** 服务端原始事件，需要更底层的信息时使用。 */
@@ -97,6 +105,8 @@ export class ChaobaoAssistant {
       screenAvatar: false,
       guardLocalWakePlayback: false,
       stableSpeech: false,
+      answerCharts: false,
+      followSpokenCaptions: false,
       ...options,
     };
     setServiceBase(this.options.baseUrl);
@@ -145,6 +155,7 @@ export class ChaobaoAssistant {
   private fail(error: unknown) {
     const text = message(error);
     this.emit('error', text);
+    this.emit('connectionError', text);
     return text;
   }
   /** 读取服务端配置（唤醒词、模型、端侧资源是否就绪等）。 */
@@ -157,10 +168,11 @@ export class ChaobaoAssistant {
   }
   private onEvent = (e: ServerEvent) => {
     this.emit('event', e);
+    if (e.type === 'tool') this.emit('tool', e);
     if (e.type === 'question') this.emit('question', { turnId: e.turnId, text: e.text });
     if (e.type === 'state') {
       this.state = e.state;
-      this.emit('state', { state: e.state, followupUntil: e.followupUntil });
+      this.emit('state', { state: e.state, followupUntil: e.followupUntil, interaction: e.interaction, serverNow: e.serverNow });
     }
     if (e.type === 'transcript') {
       this.partial = e.final ? '' : e.text;
@@ -194,7 +206,10 @@ export class ChaobaoAssistant {
     if (e.type === 'wake-confirmed') this.emit('wake', { chime: e.chime });
     if (e.type === 'metrics') this.emit('metrics', { name: e.name, ms: e.ms });
     if (e.type === 'notice') this.emit('notice', e.message);
-    if (e.type === 'error') this.emit('error', e.message);
+    if (e.type === 'error') {
+      this.emit('error', e.message);
+      if (e.scope === 'playback') this.emit('connectionError', e.message);
+    }
   };
   private create() {
     return new AssistantClient(
@@ -207,6 +222,8 @@ export class ChaobaoAssistant {
       (status) => this.emit('audioAccess', status),
       this.options.guardLocalWakePlayback,
       this.options.stableSpeech,
+      this.options.answerCharts,
+      this.options.followSpokenCaptions ? (position) => this.emit('captionPosition', position) : undefined,
     );
   }
   /** 建立对话会话（文字即可用）；重复调用会复用已有连接。 */
@@ -312,6 +329,11 @@ export class ChaobaoAssistant {
     this.client?.send({ type: 'interrupt', reason: 'stop' });
   }
   /** 清空对话上下文与记录。 */
+  clearContext() {
+    this.client?.send({ type: 'clear-context' });
+    this.setMessages([]);
+  }
+  /** 停止当前对话并清空上下文。 */
   reset() {
     this.hostPending = undefined;
     if (this.activeAnswer) this.discarded.add(this.activeAnswer);
@@ -330,6 +352,7 @@ export class ChaobaoAssistant {
       this.setVoice(false);
       this.setConnection('idle');
       this.emit('error', '连接已断开。');
+      this.emit('connectionError', '连接已断开。');
       return;
     }
     this.recovering = true;

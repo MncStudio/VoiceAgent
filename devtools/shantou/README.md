@@ -260,7 +260,7 @@ node --env-file=devtools/shantou/.env dist/server/index.js
 | 经营管控右 | .10 | 59 | 60 |
 | 未来展望 | .13 | 61 | 62 |
 | 投资建设 | .150 | 63 | 64 |
-| 调度中心 | 192.168.110.170（完整 IP） | 71 | 72 |
+| 调度中心 | 193.168.1.99（完整 IP） | 71 | 72 |
 
 新点位的 UDP 回复含 `ok`、`point`，成功时 `dispatched` 表示指令是否交给目标语音会话。重复唤醒已激活的数字人、重复打断已待机的数字人都返回 `dispatched: false`。错误 `screen_offline` 表示无在线语音页面，`multiple_sessions` 时关闭同一工作站多开的页面后重试。控制码错误的包无回复。手动唤醒绕过语音唤醒词，接题仍需该工作站开麦，听应答仍需开启扩声。
 
@@ -339,9 +339,44 @@ docker compose logs --tail 100 voice-agent livekit
 | 经营管控右 192.168.112.10 | 83 | 84 |
 | 未来展望 192.168.112.13 | 85 | 86 |
 | 投资建设 192.168.112.150 | 87 | 88 |
-| 调度中心 192.168.110.170 | 89 | 90 |
+| 调度中心 193.168.1.99 | 89 | 90 |
 
 测试入口 `/shantou/avatar-control/`，选择目标屏幕后使用“开启字幕”和“关闭字幕”。
+
+
+### 平板点位测试台（2026-12-01）
+
+`https://192.168.112.23/shantou/avatar-control/points.html`（入口页也可点“打开点位测试台（平板 · 全部点位）”）。
+
+页面按 9 个工作站分组显示 36 个数字人点位（唤醒、打断、开字幕、关字幕）。点号 65–70 是调度中心音频点位，1–48 是各展位音频点位，均由音频服务处理，不在此页触发。顶部显示已测、通过、异常和进度；测试记录保存在当前平板浏览器，可复制完整测试报告。控制码默认已填，也可粘贴完整 HEX 指令自动识别。页面已加入 `20261201-thinking-interrupt` 镜像，容器重建后仍保留；每张工作站卡片同时提供麦克风、声音开关和音量 −/+ 调节。
+
+每个工作站卡片新增麦克风按钮，读取并切换该站音频服务 `GET /microphone`、`GET /microphone/on|off`。按钮显示“麦克风已开启/已关闭”，开启为绿色、关闭为琥珀色；点按后立即写回该站音频服务。麦克风静音只停止采集，不会断开 LiveKit 数字人语音会话。
+
+麦克风按钮下方新增声音按钮，读取并切换该站音频服务 `GET /volume`、`GET /volume/mute/on|off`。显示“声音已开启 · 音量 N%”“声音已静音 · 音量 N%”或“声音已开启 · 音量为 0”；开启为绿色、静音为琥珀色。点按后立即写回，只静音播放，不改变音量，也不断开数字人语音会话；音量为 0 时页面提示先调高系统音量。
+
+声音按钮下方是音量调节行，每站一组“− / +”，每次 5%，范围 0–100；0 时“−”禁用、100 时“+”禁用。调节只改播放音量，不改变静音状态，也不断开语音会话。
+
+服务端接口为 `POST /api/avatar-control/microphone`，请求体 `{point,key,enabled?}`，沿用中控控制码校验；省略 `enabled` 时只读取状态，传布尔值执行开关。工作站音频服务无响应返回 502，控制码错误返回 403。源码入口见 `server/index.ts:159-195`，读取/写入见 `server/workstation-audio.ts:67-88`，点号到工作站 IP 的映射见 `server/avatar-control.ts:20`。
+
+声音接口为 `POST /api/avatar-control/speaker`，请求体同为 `{point,key,enabled?}`；省略 `enabled` 时只读，返回 `{ok,point,ip,speaker,volume}`，`speaker` 为 `enabled|muted|zero|unknown`；传布尔值时调用该站 `/volume/mute/on|off`，并额外返回 `enabled`。服务端实现见 `server/index.ts:198-241`，读取/写入见 `server/workstation-audio.ts:89-112`。
+
+音量接口为 `POST /api/avatar-control/volume`，请求体 `{point,key,delta}`；`delta` 为 -100..100 的非零整数，服务端按当前音量 clamp 到 0–100 后调用该站 `/volume/{target}`，成功返回 `{ok,point,ip,speaker,volume,delta}`。服务端实现见 `server/index.ts:243-271`，读取/写入见 `server/workstation-audio.ts:114-137`。
+
+2026-12-01 线上实测：页面 9 个工作站均显示麦克风、声音和音量 −/+ 按钮，调度中心麦克风已开启、声音已开启（音量 35%），其余 8 站麦克风已关闭、声音已静音（音量 53%–94%）；接口将序章（点 49）麦克风开启后关闭并恢复为关闭，将序章声音开启后关闭并恢复为静音；页面将序章音量从 73% 调到 78% 再调回 73%，静音状态保持，提示“音量已调为 78%/73%”；调度中心（点 71）只读为声音已开启、音量 35%，未切换。点 71/72/89/90 的 UDP 控制回归均返回 `dispatched:true`。
+
+发版注意：线上 `20261201-thinking-interrupt` 的 `index.js` 是在既有展厅 bundle（220818 字节）上增量补丁得到的 226660 字节产物（2026-12-01 声音/音量按钮发版），不是本工作区 `npm run build` 的结果。当前工作区直接构建会缺少切屏接口、固定讲解词、播报过滤等展厅定制，禁止直接覆盖线上；每次改 dist 仍须先通过 `backup/20261127-reapply/verify-release.py` 的 5 项自检，并保留回退镜像标签。
+
+上一版声音按钮发版记录：`index.js` 224867 字节，sha256 `51886b3351fccf19c54310c88323d7fb684345e03550a0ca66b26442e1097682`；`points.html` 49066 字节，sha256 `88edb8aaea88a1de44054d4a51018571af747414cc6e9fff80b3399740811038`；镜像 ID `sha256:bf32934ed1e0f34699c218a302705244ed240c10ca0e7f55856448c591dc1c09`；备份 `index.js.bak-speaker-20261201-162827`、`points.html.bak-speaker-20261201-162827`；回退镜像标签 `jiashidun/sigc-voice-agent:20261201-thinking-interrupt-before-speaker-1628`。
+
+2026-12-01 音量按钮发版记录：`index.js` 226660 字节，sha256 `48c9269e5bab0904b4d9b0dab146699ca2d2369789c3f62519b0fa19079778f5`；`points.html` 53428 字节，sha256 `2471e76c674eae3cfbd6e2fe948f8ca0558ffa7acb939caecd956ded5d31b32b`；镜像 ID `sha256:b925aa1281d68ddf8b9d6db9d0bd1e9093e6e19ee4f0df7c1caed71a9dd3265e`；容器 `1973d93e3f70`（healthy）；备份 `index.js.bak-volume-20261201-163819`、`points.html.bak-volume-20261201-163819`；回退镜像标签 `jiashidun/sigc-voice-agent:20261201-thinking-interrupt-before-volume-1640`。
+
+### 调度中心音频 UDP 65–70 经 23 转发（2026-12-03）
+
+调度中心桌宠升级后，音频点位 65–70 可直接发给 `192.168.112.23:8765/UDP`。语音服务收到后原样转发到 `193.168.1.99:8765/UDP`，再把调度中心回包原样返回给发送方。报文只发两位点号，不带控制码、空格或换行：65 关麦、66 开麦、67 关扩音、68 开扩音、69 音量 +5%、70 音量 −5%。带控制码也接受并校验，错码返回 `bad_key` 且不转发。
+
+原有 71/72/89/90 不变，仍发到 `192.168.112.23:8765`，格式为“点号 + 空格 + 32 位控制码”。实现见 `server/avatar-control.ts` 的 `forwardAudioPoint` 与 `listenForAvatarControl(..., audioTarget)`。
+
+2026-12-03 线上实测：65/66 麦克风关闭/开启、67/68 扩音静音/开启、69/70 音量 35%→40%→35%，均返回 `ok`；71/72/89/90 回归正常，最后麦克风开启、扩音开启、音量 35%。发版产物 `index.js` 239387 字节，sha256 `940430b37d39792b02b1f3813363464ffd6911a97d83c5d3f40878f95b605a66`；镜像 `jiashidun/sigc-voice-agent:20261203-interrupt-hold`（`sha256:7f4642dbcaac3b94f3ac3cc27545eea8b9545b4271ea3863eb47ad2e55d0d1f8`），容器 `ddd2e9fd4fde`（healthy），health 9 个会话；备份 `index.js.bak-audioproxy-20261203-1730`，回退镜像标签 `...-before-audioproxy`。
 
 
 ## 中控点击唤醒和结束提问（2026-11-18）

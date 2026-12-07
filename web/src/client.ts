@@ -4,12 +4,13 @@ import { Room, RoomEvent, Track, createLocalAudioTrack, LocalAudioTrack, type Re
 import type { ClientEvent, ServerEvent } from '../../shared/protocol';
 import { MicrophonePipeline, type AudioStatus } from './audio';
 import { serviceUrl, socketUrl } from './endpoint';
+import { CaptionPlayback, type CaptionPosition } from './caption-playback';
 export type AppConfig = {
   provider: 'demo' | 'dashscope' | 'local';
   qaProvider: 'demo' | 'openai' | 'yuxi';
   wakeWord: string;
   followupMs: number;
-  /** 每次提问都要先唤醒（不能免唤醒追问 / 打断）。 */
+  /** 回答中需要唤醒才能语音打断；回答结束仍开放 followupMs 续问窗口。 */
   wakeRequired?: boolean;
   wakeAck?: string;
   /** 回答中再次唤醒后的应答，逗号分隔；为空时沿用 wakeAck。 */
@@ -86,6 +87,7 @@ export class AssistantClient {
   private inputBlocked = false;
   private wakeDetectionOnly = false;
   private wakePlayback?: { releasedAt?: number; lastSoundAt?: number };
+  private captionPlayback?: CaptionPlayback;
   constructor(
     private onEvent: (e: ServerEvent) => void,
     private onAudio: (s: AudioStatus) => void,
@@ -97,7 +99,11 @@ export class AssistantClient {
     private onAccess: (state: { microphone?: MicrophoneAccess; playback?: PlaybackAccess }) => void = () => {},
     private guardLocalWakePlayback = false,
     private stableSpeech = false,
-  ) {}
+    private answerCharts = false,
+    onCaptionPosition?: (position: CaptionPosition | null) => void,
+  ) {
+    if (onCaptionPosition) this.captionPlayback = new CaptionPlayback(onCaptionPosition);
+  }
   private applyInputGate() {
     const localHold = !!this.wakePlayback;
     this.pipeline?.setInputBlocked(this.inputBlocked || localHold, this.wakeDetectionOnly && !localHold);
@@ -140,6 +146,7 @@ export class AssistantClient {
         external: this.external,
         ...(this.screenAvatar ? { screenAvatar: true } : {}),
         ...(this.stableSpeech ? { stableSpeech: true } : {}),
+        ...(this.answerCharts ? { answerCharts: true } : {}),
       }),
     });
     const result = await response.json();
@@ -168,6 +175,7 @@ export class AssistantClient {
       if (event.type === 'speaker-enroll')
         void this.pipeline?.enrollSpeaker(event.wakeId, event.utteranceId);
       if (event.type === 'ack') {
+        this.captionPlayback?.reset();
         // 打断后播放处于静音状态，应答前恢复音量。
         this.stopped = false;
         if (this.guardLocalWakePlayback && this.inputBlocked && !this.wakeDetectionOnly)
@@ -179,6 +187,10 @@ export class AssistantClient {
         this.utterances = [];
       }
       if (event.type === 'utterance') {
+        this.captionPlayback?.enqueue(
+          event.turnId, event.offset, event.text, event.durationMs,
+          (this.remoteAudio?.element.currentTime ?? 0) * 1000,
+        );
         if (this.activeTurn !== event.turnId) {
           this.utterances = [];
           this.heard = 0;
@@ -200,10 +212,12 @@ export class AssistantClient {
         });
       }
       if (event.type === 'done') {
+        this.captionPlayback?.reset();
         this.utterances = [];
         this.activeTurn = undefined;
       }
       if (event.type === 'alignment') {
+        this.captionPlayback?.align(event.turnId, event.offset, event.durationMs);
         const index = this.utterances.findIndex(
           (u) => u.turnId === event.turnId && u.offset === event.offset,
         );
@@ -214,6 +228,8 @@ export class AssistantClient {
               this.utterances[i - 1].start + this.utterances[i - 1].duration;
         }
       }
+      if (event.type === 'error' || (event.type === 'state' && event.state !== 'SPEAKING'))
+        this.captionPlayback?.reset();
       this.onEvent(event);
     };
     this.ws.onclose = () => {
@@ -239,6 +255,9 @@ export class AssistantClient {
         this.onLevel(level);
       }
       this.updateWakePlayback(level);
+      const playback = this.remoteAudio?.element;
+      if (playback && !this.stopped && !playback.paused && !playback.muted && playback.volume > 0 && playback.readyState >= 2)
+        this.captionPlayback?.tick(playback.currentTime * 1000, level >= 0.02);
       if (this.activeTurn && !this.stopped) {
         let heard = 0;
         for (const u of this.utterances)
@@ -287,6 +306,7 @@ export class AssistantClient {
     };
   }
   stopPlayback() {
+    this.captionPlayback?.reset();
     const turn = this.responseTurn ?? this.activeTurn;
     if (turn) this.stoppedTurns.add(turn);
     if (this.stoppedTurns.size > 100)
@@ -381,7 +401,7 @@ export class AssistantClient {
             if (this.room !== room || this.disabling) return;
             if (error?.name === 'NotAllowedError') {
               playback('blocked');
-              this.onEvent({ type: 'error', message: '浏览器阻止自动播放，请点击页面后重新连接语音。' });
+              this.onEvent({ type: 'error', scope: 'playback', message: '浏览器阻止自动播放，请点击页面后重新连接语音。' });
             } else playback('unknown');
           },
         );
@@ -393,7 +413,10 @@ export class AssistantClient {
         source.connect(this.analyser);
       });
       this.room.on(RoomEvent.TrackUnsubscribed, (track) => {
-        if (this.remoteAudio?.track === track) this.remoteAudio = undefined;
+        if (this.remoteAudio?.track === track) {
+          this.captionPlayback?.reset();
+          this.remoteAudio = undefined;
+        }
       });
       this.room.on(RoomEvent.Disconnected, () => {
         if (!this.closed && !this.disabling) this.onLost();
@@ -492,6 +515,7 @@ export class AssistantClient {
   }
   async close() {
     this.closed = true;
+    this.captionPlayback?.reset();
     clearInterval(this.ticker);
     this.ws?.close();
     await this.disableVoice();

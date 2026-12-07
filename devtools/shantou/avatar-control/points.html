@@ -1,0 +1,1602 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b6481">
+  <title>数字人点位测试台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #edf3f5;
+      --panel: #ffffff;
+      --ink: #15313f;
+      --muted: #5c7480;
+      --line: #d5e1e7;
+      --brand: #0b6481;
+      --brand-dark: #084b60;
+      --ok: #117347;
+      --ok-bg: #e7f6ed;
+      --already: #0d6b78;
+      --already-bg: #e4f4f5;
+      --offline: #9a5a00;
+      --offline-bg: #fff4dd;
+      --error: #ad2330;
+      --error-bg: #fdecee;
+      --cap: #6b3fa0;
+      --cap-bg: #f2ecfa;
+      --shadow: 0 4px 18px rgba(18, 49, 63, .06);
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    h1, h2, p { margin: 0; }
+    .page {
+      width: min(1440px, 100%);
+      margin: 0 auto;
+      padding: 20px 18px 36px;
+    }
+    .page-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 4px 2px 16px;
+    }
+    .eyebrow {
+      color: var(--brand);
+      font-size: .76rem;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin-top: 4px;
+      font-size: clamp(1.65rem, 2.6vw, 2.2rem);
+      line-height: 1.15;
+      letter-spacing: -.02em;
+    }
+    .sub {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: .9rem;
+    }
+    .summary {
+      display: flex;
+      flex: none;
+      gap: 8px;
+    }
+    .summary div {
+      min-width: 78px;
+      padding: 9px 12px 8px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--panel);
+      text-align: center;
+      box-shadow: var(--shadow);
+    }
+    .summary strong {
+      display: block;
+      font-size: 1.55rem;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .summary span {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: .72rem;
+    }
+    .summary .pass strong { color: var(--ok); }
+    .summary .fail strong { color: var(--error); }
+    .progress-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0 0 14px;
+      padding: 0 2px;
+    }
+    .progress {
+      flex: 1;
+      height: 10px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #d9e6ea;
+    }
+    .progress i {
+      display: block;
+      width: 0;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--brand), #2e9ab6);
+      transition: width .25s ease;
+    }
+    #progress-text {
+      flex: none;
+      color: var(--muted);
+      font-size: .8rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .panel {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 14px 18px;
+      margin-bottom: 14px;
+      padding: 15px 16px 13px;
+    }
+    .key-field {
+      flex: 1 1 420px;
+      min-width: 0;
+      color: var(--ink);
+      font-size: .86rem;
+      font-weight: 700;
+    }
+    .key-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .key-row input {
+      flex: 1;
+      min-width: 0;
+      height: 48px;
+      padding: 0 12px;
+      border: 1px solid #8ba3ae;
+      border-radius: 9px;
+      background: #fff;
+      color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 16px;
+      letter-spacing: .03em;
+    }
+    .key-row input:focus {
+      outline: 3px solid rgba(11, 100, 129, .18);
+      border-color: var(--brand);
+    }
+    .key-field small {
+      display: block;
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: .75rem;
+      font-weight: 400;
+    }
+    .tool-buttons {
+      display: flex;
+      flex: none;
+      gap: 8px;
+    }
+    .ghost {
+      min-height: 46px;
+      padding: 0 15px;
+      border: 1px solid #9bb0ba;
+      border-radius: 9px;
+      background: #fff;
+      color: var(--brand-dark);
+      font-size: .86rem;
+      font-weight: 700;
+    }
+    .ghost:active { background: #eef7f9; }
+    .ghost.small {
+      min-height: 48px;
+      padding: 0 12px;
+      font-size: .8rem;
+    }
+    .service {
+      flex: 1 0 100%;
+      color: var(--muted);
+      font-size: .82rem;
+    }
+    .service.ok::before {
+      content: "●";
+      margin-right: 6px;
+      color: var(--ok);
+    }
+    .service.error { color: var(--error); }
+    .service.error::before {
+      content: "●";
+      margin-right: 6px;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+      margin: 0 2px 14px;
+      color: var(--muted);
+      font-size: .78rem;
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #b8c8cf;
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.already { background: var(--already); }
+    .dot.offline { background: var(--offline); }
+    .dot.error { background: var(--error); }
+    .legend-hint { margin-left: auto; }
+    .station-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+    .station-card {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
+    }
+    .station-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 11px;
+    }
+    .station-head h2 {
+      font-size: 1.13rem;
+      line-height: 1.25;
+      letter-spacing: -.01em;
+    }
+    .ip {
+      margin-top: 3px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: .76rem;
+    }
+    .station-count {
+      flex: none;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: #f0f6f8;
+      color: var(--muted);
+      font-size: .72rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .station-count[data-complete="true"] {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+    .station-audio {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      min-height: 42px;
+      margin: 0 0 10px;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #f7fafb;
+      color: var(--muted);
+      font: inherit;
+      text-align: left;
+      touch-action: manipulation;
+    }
+    .station-audio:active { background: #eef7f9; }
+    .station-audio:disabled { cursor: progress; opacity: .72; }
+    .station-audio .mic-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      font-size: .8rem;
+      font-weight: 700;
+    }
+    .station-audio .mic-dot {
+      flex: none;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #b8c8cf;
+    }
+    .station-audio .mic-next {
+      flex: none;
+      color: var(--muted);
+      font-size: .72rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .station-audio[data-state="enabled"] { border-color: #9fd6b8; background: var(--ok-bg); }
+    .station-audio[data-state="enabled"] .mic-dot { background: var(--ok); }
+    .station-audio[data-state="enabled"] .mic-label { color: var(--ok); }
+    .station-audio[data-state="muted"] { border-color: #efd2a0; background: var(--offline-bg); }
+    .station-audio[data-state="muted"] .mic-dot { background: var(--offline); }
+    .station-audio[data-state="muted"] .mic-label { color: var(--offline); }
+    .station-audio[data-state="partial"] { border-color: #a9d7dc; background: var(--already-bg); }
+    .station-audio[data-state="partial"] .mic-dot { background: var(--already); }
+    .station-audio[data-state="partial"] .mic-label { color: var(--already); }
+    .station-audio[data-state="zero"] { border-color: #a9d7dc; background: var(--already-bg); }
+    .station-audio[data-state="zero"] .mic-dot { background: var(--already); }
+    .station-audio[data-state="zero"] .mic-label { color: var(--already); }
+    .station-audio[data-state="unknown"],
+    .station-audio[data-state="error"] { border-color: #efb7bd; background: var(--error-bg); }
+    .station-audio[data-state="unknown"] .mic-dot,
+    .station-audio[data-state="error"] .mic-dot { background: var(--error); }
+    .station-audio[data-state="unknown"] .mic-label,
+    .station-audio[data-state="error"] .mic-label { color: var(--error); }
+    .station-audio[data-state="loading"] .mic-dot {
+      background: var(--brand);
+      animation: mic-pulse 1s ease-in-out infinite;
+    }
+    @keyframes mic-pulse { 50% { opacity: .35; } }
+    .station-volume {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: -2px 0 10px;
+    }
+    .station-volume-label {
+      margin-right: auto;
+      color: var(--muted);
+      font-size: .72rem;
+      font-weight: 600;
+    }
+    .volume-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 42px;
+      height: 32px;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #f7fafb;
+      color: var(--ink);
+      font: inherit;
+      font-size: 1.15rem;
+      font-weight: 700;
+      line-height: 1;
+      touch-action: manipulation;
+    }
+    .volume-btn:active { background: #eef7f9; }
+    .volume-btn:disabled { cursor: not-allowed; opacity: .42; }
+    .points {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .point-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-height: 88px;
+      padding: 9px 12px 10px;
+      border: 1px solid var(--line);
+      border-left: 5px solid var(--brand);
+      border-radius: 12px;
+      background: #fbfdfe;
+      color: var(--ink);
+      text-align: left;
+      touch-action: manipulation;
+      transition: background .15s ease, border-color .15s ease, transform .08s ease;
+    }
+    .point-tile:active { transform: scale(.985); }
+    .point-tile:disabled { cursor: progress; opacity: .72; }
+    .point-tile.stop { border-left-color: #788a95; }
+    .point-tile.cap { border-left-color: var(--cap); }
+    .point-no {
+      font-size: 1.7rem;
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -.03em;
+      font-variant-numeric: tabular-nums;
+    }
+    .point-act {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: .78rem;
+      font-weight: 700;
+    }
+    .point-state {
+      margin-top: auto;
+      padding-top: 5px;
+      color: var(--muted);
+      font-size: .72rem;
+      font-weight: 600;
+    }
+    .point-tile[data-state="ok"] {
+      border-color: #9fd6b8;
+      border-left-color: var(--ok);
+      background: var(--ok-bg);
+    }
+    .point-tile[data-state="ok"] .point-state { color: var(--ok); }
+    .point-tile[data-state="already"] {
+      border-color: #a9d7dc;
+      border-left-color: var(--already);
+      background: var(--already-bg);
+    }
+    .point-tile[data-state="already"] .point-state { color: var(--already); }
+    .point-tile[data-state="offline"] {
+      border-color: #efd2a0;
+      border-left-color: var(--offline);
+      background: var(--offline-bg);
+    }
+    .point-tile[data-state="offline"] .point-state { color: var(--offline); }
+    .point-tile[data-state="error"],
+    .point-tile[data-state="badkey"],
+    .point-tile[data-state="multiple"] {
+      border-color: #efb7bd;
+      border-left-color: var(--error);
+      background: var(--error-bg);
+    }
+    .point-tile[data-state="error"] .point-state,
+    .point-tile[data-state="badkey"] .point-state,
+    .point-tile[data-state="multiple"] .point-state { color: var(--error); }
+    .point-tile[data-state="sending"] {
+      border-color: #9ec8d5;
+      border-left-color: var(--brand);
+      background: #eaf6f9;
+    }
+    .point-tile[data-state="sending"] .point-state { color: var(--brand); }
+    .point-tile[data-state="sending"] .point-state::after {
+      content: "";
+      display: inline-block;
+      width: 1.2em;
+      text-align: left;
+      animation: dots 1s steps(4, end) infinite;
+    }
+    @keyframes dots {
+      0% { content: ""; }
+      25% { content: "."; }
+      50% { content: ".."; }
+      75% { content: "..."; }
+    }
+    .audio-panel {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      margin-top: 16px;
+      padding: 14px 16px;
+    }
+    .audio-panel h2 { font-size: 1rem; }
+    .audio-panel p {
+      flex: 1 1 360px;
+      margin: 0;
+      color: var(--muted);
+      font-size: .8rem;
+      line-height: 1.6;
+    }
+    .audio-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .audio-chips span {
+      min-width: 40px;
+      padding: 5px 8px;
+      border: 1px dashed #b9a2d6;
+      border-radius: 8px;
+      background: var(--cap-bg);
+      color: var(--cap);
+      font-size: .8rem;
+      font-weight: 700;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .log-panel {
+      margin-top: 16px;
+      padding: 14px 16px;
+    }
+    .log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .log-head h2 { font-size: 1rem; }
+    #log-count { color: var(--muted); font-size: .76rem; }
+    .log-list {
+      max-height: 260px;
+      margin: 0;
+      padding: 0;
+      overflow: auto;
+      list-style: none;
+    }
+    .log-list li {
+      display: grid;
+      grid-template-columns: 64px minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: start;
+      padding: 8px 0;
+      border-top: 1px solid #edf2f4;
+      font-size: .82rem;
+    }
+    .log-list li.empty {
+      display: block;
+      padding: 12px 0;
+      border-top: 0;
+      color: var(--muted);
+    }
+    .log-time {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .log-main { min-width: 0; }
+    .log-main strong { display: block; font-size: .84rem; }
+    .log-detail {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: .76rem;
+      overflow-wrap: anywhere;
+    }
+    .log-badge {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #f0f5f7;
+      color: var(--muted);
+      font-size: .7rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .log-badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .log-badge.already { background: var(--already-bg); color: var(--already); }
+    .log-badge.offline { background: var(--offline-bg); color: var(--offline); }
+    .log-badge.error,
+    .log-badge.badkey,
+    .log-badge.multiple { background: var(--error-bg); color: var(--error); }
+    .note {
+      margin: 16px 0 0;
+      padding: 12px 14px;
+      border: 1px solid #efd9a9;
+      border-radius: 12px;
+      background: #fffaf0;
+      color: #6c4b16;
+      font-size: .78rem;
+      line-height: 1.65;
+    }
+    .note strong { color: #51370d; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      z-index: 30;
+      width: max-content;
+      max-width: min(92vw, 720px);
+      padding: 11px 17px;
+      border-radius: 11px;
+      background: #15313f;
+      color: #fff;
+      font-size: .88rem;
+      line-height: 1.45;
+      box-shadow: 0 8px 30px rgba(15, 35, 45, .22);
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 14px);
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.ok { background: var(--ok); }
+    .toast.warn { background: var(--offline); }
+    .toast.error { background: var(--error); }
+    dialog {
+      width: min(760px, 92vw);
+      padding: 0;
+      border: 0;
+      border-radius: 16px;
+      background: #fff;
+      color: var(--ink);
+      box-shadow: 0 20px 60px rgba(15, 35, 45, .28);
+    }
+    dialog::backdrop { background: rgba(15, 35, 45, .46); }
+    .dialog-body { padding: 18px; }
+    .dialog-body h2 { margin-bottom: 8px; font-size: 1.15rem; }
+    .dialog-body p { margin-bottom: 10px; color: var(--muted); font-size: .84rem; }
+    #report-text {
+      width: 100%;
+      height: min(50vh, 420px);
+      padding: 10px;
+      border: 1px solid #9bb0ba;
+      border-radius: 9px;
+      background: #fbfdfe;
+      color: var(--ink);
+      font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      resize: vertical;
+    }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    @media (max-width: 900px) {
+      .page { padding: 16px 12px 30px; }
+      .page-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .summary { width: 100%; }
+      .summary div { flex: 1; min-width: 0; }
+      .legend-hint { display: none; }
+      .toolbar { align-items: stretch; }
+      .key-field { flex-basis: 100%; }
+      .tool-buttons { width: 100%; }
+      .tool-buttons .ghost { flex: 1; }
+    }
+    @media (max-width: 560px) {
+      .station-grid { grid-template-columns: 1fr; }
+      .point-no { font-size: 1.85rem; }
+      .log-list li { grid-template-columns: 56px minmax(0, 1fr); }
+      .log-badge { grid-column: 2; justify-self: start; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">陕投展厅 · 数字人中控</p>
+      <h1>点位测试台</h1>
+      <p class="sub">9 个工作站 · 36 个数字人点位 · 每站可开关麦克风、切换声音并调节音量</p>
+    </div>
+    <div class="summary" aria-label="测试进度">
+      <div><strong id="stat-tested">0</strong><span>已测</span></div>
+      <div class="pass"><strong id="stat-pass">0</strong><span>通过</span></div>
+      <div class="fail"><strong id="stat-fail">0</strong><span>异常</span></div>
+    </div>
+  </header>
+
+  <div class="progress-row">
+    <div class="progress" aria-hidden="true"><i id="progress-bar"></i></div>
+    <span id="progress-text">0/36</span>
+  </div>
+
+  <section class="panel toolbar" aria-label="测试设置">
+    <label class="key-field" for="key">中控控制码
+      <span class="key-row">
+        <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="32 位控制码">
+        <button id="reveal" class="ghost small" type="button">显示</button>
+      </span>
+      <small>默认已填现场控制码；也可粘贴完整 HEX 指令，页面会自动识别。</small>
+    </label>
+    <div class="tool-buttons">
+      <button id="reset" class="ghost" type="button">重置记录</button>
+      <button id="copy-report" class="ghost" type="button">复制报告</button>
+    </div>
+    <p id="service" class="service" role="status">正在检查服务…</p>
+  </section>
+
+  <div class="legend" aria-label="状态图例">
+    <span><i class="dot"></i>未测</span>
+    <span><i class="dot ok"></i>已发送</span>
+    <span><i class="dot already"></i>已在状态</span>
+    <span><i class="dot offline"></i>离线</span>
+    <span><i class="dot error"></i>失败</span>
+    <span class="legend-hint">点号即 UDP 点位；按钮下方显示最近一次结果</span>
+  </div>
+
+  <main>
+    <section id="stations" class="station-grid" aria-label="全部数字人点位"></section>
+
+    <section class="panel audio-panel" aria-label="音频点位">
+      <h2>音频点位</h2>
+      <p>调度中心 65–70 与各展位 1–48 由音频服务处理，不能在本页触发，请用音量服务或现场音频工作站测试。</p>
+      <div class="audio-chips" aria-label="调度中心音频点位">
+        <span>65</span><span>66</span><span>67</span><span>68</span><span>69</span><span>70</span>
+      </div>
+    </section>
+
+    <section class="panel log-panel" aria-label="测试记录">
+      <div class="log-head">
+        <h2>测试记录</h2>
+        <span id="log-count">0 条</span>
+      </div>
+      <ol id="log-list" class="log-list">
+        <li class="empty">还没有测试记录，点击上方点位按钮开始。</li>
+      </ol>
+    </section>
+
+    <footer class="note">
+      <strong>范围说明：</strong>本页覆盖数字人控制点位 49–90 中的 36 个（9 个工作站 × 4 个动作：唤醒、打断、开字幕、关字幕）。点号 65–70 为调度中心音频点位，与各展位音频点位 1–48 一样由音频服务处理，不经过本页。每张工作站卡片上的麦克风按钮控制该站系统采集设备的静音状态，不会断开数字人语音会话；数字人听不到声音时，先确认该站麦克风已开启。声音按钮控制该站系统播放是否静音；其下方的 − / + 按钮每次调节 5% 音量，不会改变静音状态；显示音量为 0 时，请先调高音量。测试记录保存在本平板浏览器中，换设备或清理浏览器数据后会丢失。
+    </footer>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<dialog id="report-dialog">
+  <div class="dialog-body">
+    <h2>测试报告</h2>
+    <p>自动复制没有成功，请长按下方文本全选复制。</p>
+    <textarea id="report-text" readonly></textarea>
+    <div class="dialog-actions">
+      <button id="close-report" class="ghost" type="button">关闭</button>
+      <button id="again-copy" class="ghost" type="button">再次复制</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+
+  var STATIONS = [
+    { name: '序章', ip: '192.168.112.2', points: [49, 50, 73, 74] },
+    { name: '党建领航', ip: '192.168.112.12', points: [51, 52, 75, 76] },
+    { name: '人力资源', ip: '192.168.112.11', points: [53, 54, 77, 78] },
+    { name: '经营管控左', ip: '192.168.112.8', points: [55, 56, 79, 80] },
+    { name: '经营管控中', ip: '192.168.112.9', points: [57, 58, 81, 82] },
+    { name: '经营管控右', ip: '192.168.112.10', points: [59, 60, 83, 84] },
+    { name: '未来展望', ip: '192.168.112.13', points: [61, 62, 85, 86] },
+    { name: '投资建设', ip: '192.168.112.150', points: [63, 64, 87, 88] },
+    { name: '调度中心', ip: '193.168.1.99', points: [71, 72, 89, 90] }
+  ];
+  var LABELS = ['唤醒', '打断', '开字幕', '关字幕'];
+  var KINDS = ['wake', 'stop', 'cap', 'cap'];
+  var MIC_LABELS = {
+    enabled: '已开启',
+    muted: '已关闭',
+    partial: '部分开启',
+    unknown: '状态未知',
+    error: '读取失败',
+    loading: '检测中'
+  };
+  var SPEAKER_TEXT = {
+    enabled: '声音已开启',
+    muted: '声音已静音',
+    zero: '声音已开启 · 音量为 0',
+    unknown: '声音状态未知',
+    error: '声音读取失败',
+    loading: '声音检测中'
+  };
+  var TOTAL = STATIONS.length * 4;
+  var STORAGE_STATUS = 'avatar-points-status-v1';
+  var STORAGE_KEY = 'avatar-points-key-v1';
+  var DEFAULT_KEY = 'f979798228c00b3478e21a34a0c68df1';
+
+  var statuses = loadStatuses();
+  var logEntries = [];
+  var tileMap = {};
+  var micRows = {};
+  var micStates = {};
+  var speakerRows = {};
+  var speakerStates = {};
+  var speakerVolumes = {};
+  var stationRows = [];
+  var toastTimer = 0;
+
+  var keyInput = document.getElementById('key');
+  var revealButton = document.getElementById('reveal');
+  var serviceText = document.getElementById('service');
+  var toast = document.getElementById('toast');
+  var reportDialog = document.getElementById('report-dialog');
+  var reportText = document.getElementById('report-text');
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function pad(value) {
+    return value < 10 ? '0' + value : String(value);
+  }
+
+  function formatTime(timestamp) {
+    var date = new Date(timestamp);
+    return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+  }
+
+  function formatDateTime(timestamp) {
+    var date = new Date(timestamp);
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' +
+      pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+  }
+
+  function loadStatuses() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(STORAGE_STATUS) || '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      var clean = {};
+      Object.keys(raw).forEach(function (key) {
+        var item = raw[key];
+        if (!/^\d+$/.test(key) || !item || typeof item !== 'object') return;
+        if (['ok', 'already', 'offline', 'error', 'multiple', 'badkey'].indexOf(item.state) < 0) return;
+        clean[key] = {
+          state: item.state,
+          label: String(item.label || ''),
+          detail: String(item.detail || ''),
+          at: Number(item.at) || 0
+        };
+      });
+      return clean;
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function saveStatuses() {
+    try {
+      localStorage.setItem(STORAGE_STATUS, JSON.stringify(statuses));
+    } catch (error) {
+      // 浏览器禁用本地存储时仍可测试，只是刷新后不留记录。
+    }
+  }
+
+  function statusFor(point) {
+    return statuses[String(point)] || { state: 'untested', label: '未测', detail: '', at: 0 };
+  }
+
+  function applyStatus(tile, status) {
+    var state = status.state || 'untested';
+    tile.dataset.state = state;
+    tile.querySelector('.point-state').textContent = status.label || '未测';
+    var action = LABELS[Number(tile.dataset.actionIndex)] || '';
+    tile.setAttribute('aria-label', tile.dataset.station + ' ' + action + ' 点 ' + tile.dataset.point + '，' + (status.label || '未测'));
+  }
+
+  function setStatus(point, state, label, detail) {
+    var status = { state: state, label: label, detail: detail || '', at: Date.now() };
+    statuses[String(point)] = status;
+    saveStatuses();
+    var tile = tileMap[String(point)];
+    if (tile) applyStatus(tile, status);
+    refreshSummary();
+    refreshStationCounts();
+  }
+
+  function refreshSummary() {
+    var passed = 0;
+    var failed = 0;
+    STATIONS.forEach(function (station) {
+      station.points.forEach(function (point) {
+        var state = statusFor(point).state;
+        if (state === 'ok' || state === 'already') passed += 1;
+        else if (state !== 'untested') failed += 1;
+      });
+    });
+    var tested = passed + failed;
+    document.getElementById('stat-tested').textContent = String(tested);
+    document.getElementById('stat-pass').textContent = String(passed);
+    document.getElementById('stat-fail').textContent = String(failed);
+    document.getElementById('progress-bar').style.width = (tested / TOTAL * 100).toFixed(1) + '%';
+    document.getElementById('progress-text').textContent = tested + '/' + TOTAL;
+  }
+
+  function refreshStationCounts() {
+    stationRows.forEach(function (row) {
+      var tested = 0;
+      var passed = 0;
+      row.station.points.forEach(function (point) {
+        var state = statusFor(point).state;
+        if (state !== 'untested') tested += 1;
+        if (state === 'ok' || state === 'already') passed += 1;
+      });
+      row.count.textContent = tested + '/4';
+      row.count.dataset.complete = tested === 4 ? 'true' : 'false';
+      row.count.title = '已测 ' + tested + '/4，通过 ' + passed;
+    });
+  }
+
+  function refreshAllStatuses() {
+    STATIONS.forEach(function (station) {
+      station.points.forEach(function (point) {
+        var tile = tileMap[String(point)];
+        if (tile) applyStatus(tile, statusFor(point));
+      });
+    });
+    refreshSummary();
+    refreshStationCounts();
+  }
+
+  function setMicState(station, state, nextText) {
+    micStates[station.ip] = state;
+    var row = micRows[station.ip];
+    if (!row) return;
+    row.button.dataset.state = state;
+    row.text.textContent = '麦克风' + (MIC_LABELS[state] || '状态未知');
+    row.next.textContent = nextText || (
+      state === 'enabled' || state === 'partial' ? '点击关闭' :
+      state === 'muted' ? '点击开启' :
+      state === 'loading' ? '请稍候' : '点击重试'
+    );
+    row.button.disabled = state === 'loading';
+    row.button.setAttribute('aria-label', station.name + ' ' + row.text.textContent + '，' + row.next.textContent);
+  }
+
+  function micToastKind(state) {
+    if (state === 'error' || state === 'unknown') return 'error';
+    if (state === 'muted' || state === 'partial') return 'warn';
+    return 'ok';
+  }
+
+  async function queryMic(station, key, enabled, announce) {
+    var row = micRows[station.ip];
+    if (!row || row.button.dataset.busy === '1') return;
+    row.button.dataset.busy = '1';
+    setMicState(station, 'loading', typeof enabled === 'boolean' ? '切换中…' : '请稍候');
+    var state = 'error';
+    var message = '';
+    try {
+      var body = { point: station.points[0], key: key };
+      if (typeof enabled === 'boolean') body.enabled = enabled;
+      var response = await fetch('/api/avatar-control/microphone', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      var data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (response.status === 403) {
+        setMicState(station, 'error', '控制码错');
+        message = '控制码错';
+      } else if (!response.ok) {
+        setMicState(station, 'error', '音频服务未响应');
+        message = (data && data.error) || '音频服务未响应';
+      } else if (!data || data.ok !== true) {
+        setMicState(station, 'error', '检测失败');
+        message = (data && data.error) || '检测失败';
+      } else {
+        var actual = data.microphone;
+        if (['enabled', 'muted', 'partial', 'unknown'].indexOf(actual) < 0) actual = 'unknown';
+        setMicState(station, actual);
+        state = actual;
+        message = '麦克风' + (MIC_LABELS[actual] || '状态未知');
+      }
+    } catch (error) {
+      setMicState(station, 'error', '网络错误');
+      message = '网络错误';
+    } finally {
+      delete row.button.dataset.busy;
+    }
+    if (announce) {
+      showToast(station.name + ' · ' + message, micToastKind(state));
+    }
+  }
+
+  function handleMicClick(station) {
+    var row = micRows[station.ip];
+    if (!row || row.button.dataset.busy === '1') return;
+    var key = readKey();
+    if (!key) {
+      showToast('请先填写 32 位中控控制码', 'warn');
+      keyInput.focus();
+      return;
+    }
+    var state = micStates[station.ip];
+    if (state === 'enabled' || state === 'partial') {
+      queryMic(station, key, false, true);
+    } else if (state === 'muted') {
+      queryMic(station, key, true, true);
+    } else {
+      queryMic(station, key, undefined, true);
+    }
+  }
+
+  function refreshMicStates() {
+    var key = readKey();
+    if (!key) {
+      STATIONS.forEach(function (station) {
+        setMicState(station, 'error', '控制码错');
+      });
+      return;
+    }
+    STATIONS.forEach(function (station) {
+      queryMic(station, key, undefined, false);
+    });
+  }
+
+  function speakerLabel(state, volume) {
+    var text = SPEAKER_TEXT[state] || SPEAKER_TEXT.unknown;
+    if ((state === 'enabled' || state === 'muted') && typeof volume === 'number') {
+      text += ' · 音量 ' + Math.round(volume) + '%';
+    }
+    return text;
+  }
+
+  function setSpeakerState(station, state, nextText, volume) {
+    speakerStates[station.ip] = state;
+    if (typeof volume === 'number') speakerVolumes[station.ip] = volume;
+    var row = speakerRows[station.ip];
+    if (!row) return;
+    row.button.dataset.state = state;
+    row.text.textContent = speakerLabel(state, speakerVolumes[station.ip]);
+    row.next.textContent = nextText || (
+      state === 'enabled' ? '点击静音' :
+      state === 'muted' || state === 'zero' ? '点击开启' :
+      state === 'loading' ? '请稍候' : '点击重试'
+    );
+    row.button.disabled = state === 'loading' || row.volumeBusy === true;
+    row.button.setAttribute('aria-label', station.name + ' ' + row.text.textContent + '，' + row.next.textContent);
+    syncVolumeButtons(station);
+  }
+
+  function syncVolumeButtons(station) {
+    var row = speakerRows[station.ip];
+    if (!row || !row.up || !row.down) return;
+    var volume = speakerVolumes[station.ip];
+    var busy = row.volumeBusy === true || speakerStates[station.ip] === 'loading';
+    row.button.disabled = busy;
+    row.up.disabled = busy || (typeof volume === 'number' && volume >= 100);
+    row.down.disabled = busy || (typeof volume === 'number' && volume <= 0);
+  }
+
+  function speakerToastKind(state) {
+    if (state === 'error' || state === 'unknown') return 'error';
+    if (state === 'muted' || state === 'zero') return 'warn';
+    return 'ok';
+  }
+
+  async function querySpeaker(station, key, enabled, announce) {
+    var row = speakerRows[station.ip];
+    if (!row || row.button.dataset.busy === '1' || row.volumeBusy === true) return;
+    row.button.dataset.busy = '1';
+    setSpeakerState(station, 'loading', typeof enabled === 'boolean' ? '切换中…' : '请稍候');
+    var state = 'error';
+    var message = '';
+    try {
+      var body = { point: station.points[0], key: key };
+      if (typeof enabled === 'boolean') body.enabled = enabled;
+      var response = await fetch('/api/avatar-control/speaker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      var data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (response.status === 403) {
+        setSpeakerState(station, 'error', '控制码错');
+        message = '控制码错';
+      } else if (!response.ok) {
+        setSpeakerState(station, 'error', '音频服务未响应');
+        message = (data && data.error) || '音频服务未响应';
+      } else if (!data || data.ok !== true) {
+        setSpeakerState(station, 'error', '检测失败');
+        message = (data && data.error) || '检测失败';
+      } else {
+        var actual = data.speaker;
+        if (['enabled', 'muted', 'zero', 'unknown'].indexOf(actual) < 0) actual = 'unknown';
+        var volume = typeof data.volume === 'number' ? data.volume : undefined;
+        setSpeakerState(station, actual, undefined, volume);
+        state = actual;
+        message = speakerLabel(actual, volume);
+        if (actual === 'zero') message += '，请调高音量';
+      }
+    } catch (error) {
+      setSpeakerState(station, 'error', '网络错误');
+      message = '网络错误';
+    } finally {
+      delete row.button.dataset.busy;
+    }
+    if (announce) {
+      showToast(station.name + ' · ' + message, speakerToastKind(state));
+    }
+  }
+
+  function handleSpeakerClick(station) {
+    var row = speakerRows[station.ip];
+    if (!row || row.button.dataset.busy === '1' || row.volumeBusy === true) return;
+    var key = readKey();
+    if (!key) {
+      showToast('请先填写 32 位中控控制码', 'warn');
+      keyInput.focus();
+      return;
+    }
+    var state = speakerStates[station.ip];
+    if (state === 'enabled') {
+      querySpeaker(station, key, false, true);
+    } else if (state === 'muted' || state === 'zero') {
+      querySpeaker(station, key, true, true);
+    } else {
+      querySpeaker(station, key, undefined, true);
+    }
+  }
+
+  async function changeSpeakerVolume(station, delta) {
+    var row = speakerRows[station.ip];
+    if (!row || row.volumeBusy === true || row.button.dataset.busy === '1') return;
+    var key = readKey();
+    if (!key) {
+      showToast('请先填写 32 位中控控制码', 'warn');
+      keyInput.focus();
+      return;
+    }
+    row.volumeBusy = true;
+    syncVolumeButtons(station);
+    var message = '';
+    var kind = 'error';
+    try {
+      var response = await fetch('/api/avatar-control/volume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ point: station.points[0], key: key, delta: delta })
+      });
+      var data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (response.status === 403) {
+        message = '控制码错';
+      } else if (!response.ok) {
+        message = (data && data.error) || '音量调节失败';
+      } else if (!data || data.ok !== true || typeof data.volume !== 'number') {
+        message = (data && data.error) || '音量调节失败';
+      } else {
+        var actual = data.speaker;
+        if (['enabled', 'muted', 'zero', 'unknown'].indexOf(actual) < 0) actual = 'unknown';
+        setSpeakerState(station, actual, undefined, data.volume);
+        message = '音量已调为 ' + Math.round(data.volume) + '%';
+        kind = actual === 'muted' || actual === 'zero' ? 'warn' : 'ok';
+      }
+    } catch (error) {
+      message = '网络错误';
+    } finally {
+      row.volumeBusy = false;
+      syncVolumeButtons(station);
+    }
+    showToast(station.name + ' · ' + message, kind);
+  }
+
+  function refreshSpeakerStates() {
+    var key = readKey();
+    if (!key) {
+      STATIONS.forEach(function (station) {
+        setSpeakerState(station, 'error', '控制码错');
+      });
+      return;
+    }
+    STATIONS.forEach(function (station) {
+      querySpeaker(station, key, undefined, false);
+    });
+  }
+
+  function renderStations() {
+    var grid = document.getElementById('stations');
+    grid.textContent = '';
+    STATIONS.forEach(function (station) {
+      var card = el('article', 'station-card');
+      var head = el('div', 'station-head');
+      var meta = el('div');
+      meta.appendChild(el('h2', '', station.name));
+      meta.appendChild(el('div', 'ip', station.ip));
+      var count = el('span', 'station-count', '0/4');
+      head.appendChild(meta);
+      head.appendChild(count);
+      card.appendChild(head);
+
+      var mic = document.createElement('button');
+      mic.type = 'button';
+      mic.className = 'station-audio station-mic';
+      mic.dataset.state = 'loading';
+      mic.disabled = true;
+      var micLabel = el('span', 'mic-label');
+      micLabel.appendChild(el('i', 'mic-dot'));
+      var micText = el('span', 'mic-text', '麦克风检测中');
+      micLabel.appendChild(micText);
+      var micNext = el('span', 'mic-next', '请稍候');
+      mic.appendChild(micLabel);
+      mic.appendChild(micNext);
+      mic.addEventListener('click', function () {
+        handleMicClick(station);
+      });
+      micRows[station.ip] = { button: mic, text: micText, next: micNext };
+      card.appendChild(mic);
+
+      var speaker = document.createElement('button');
+      speaker.type = 'button';
+      speaker.className = 'station-audio station-speaker';
+      speaker.dataset.state = 'loading';
+      speaker.disabled = true;
+      var speakerLabelNode = el('span', 'mic-label');
+      speakerLabelNode.appendChild(el('i', 'mic-dot'));
+      var speakerText = el('span', 'mic-text', '声音检测中');
+      speakerLabelNode.appendChild(speakerText);
+      var speakerNext = el('span', 'mic-next', '请稍候');
+      speaker.appendChild(speakerLabelNode);
+      speaker.appendChild(speakerNext);
+      speaker.addEventListener('click', function () {
+        handleSpeakerClick(station);
+      });
+      card.appendChild(speaker);
+
+      var volumeRow = el('div', 'station-volume');
+      volumeRow.appendChild(el('span', 'station-volume-label', '音量调节'));
+      var volumeDown = document.createElement('button');
+      volumeDown.type = 'button';
+      volumeDown.className = 'volume-btn volume-down';
+      volumeDown.textContent = '−';
+      volumeDown.title = '音量降低 5%';
+      volumeDown.setAttribute('aria-label', station.name + ' 音量降低 5%');
+      volumeDown.disabled = true;
+      volumeDown.addEventListener('click', function () {
+        changeSpeakerVolume(station, -5);
+      });
+      var volumeUp = document.createElement('button');
+      volumeUp.type = 'button';
+      volumeUp.className = 'volume-btn volume-up';
+      volumeUp.textContent = '+';
+      volumeUp.title = '音量提高 5%';
+      volumeUp.setAttribute('aria-label', station.name + ' 音量提高 5%');
+      volumeUp.disabled = true;
+      volumeUp.addEventListener('click', function () {
+        changeSpeakerVolume(station, 5);
+      });
+      volumeRow.appendChild(volumeDown);
+      volumeRow.appendChild(volumeUp);
+      card.appendChild(volumeRow);
+      speakerRows[station.ip] = {
+        button: speaker,
+        text: speakerText,
+        next: speakerNext,
+        up: volumeUp,
+        down: volumeDown,
+        volumeBusy: false
+      };
+
+      var points = el('div', 'points');
+      station.points.forEach(function (point, actionIndex) {
+        var tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = 'point-tile ' + KINDS[actionIndex];
+        tile.dataset.point = String(point);
+        tile.dataset.station = station.name;
+        tile.dataset.actionIndex = String(actionIndex);
+        tile.appendChild(el('span', 'point-no', String(point)));
+        tile.appendChild(el('span', 'point-act', LABELS[actionIndex]));
+        tile.appendChild(el('span', 'point-state', '未测'));
+        tile.addEventListener('click', function () {
+          sendPoint(station, actionIndex, tile);
+        });
+        tileMap[String(point)] = tile;
+        points.appendChild(tile);
+      });
+      card.appendChild(points);
+      stationRows.push({ station: station, count: count });
+      grid.appendChild(card);
+    });
+  }
+
+  function normalizeKey(value) {
+    var text = String(value || '').trim();
+    if (!text) return '';
+    text = text.replace(/^(?:(?:手动唤醒|打断)\s+)?HEX\s*[:：]?\s*/iu, '');
+    var hex = text.replace(/\s+/gu, '');
+    if (/^[a-f0-9]{70}$/iu.test(hex)) {
+      var decoded = '';
+      for (var index = 0; index < hex.length; index += 2) {
+        decoded += String.fromCharCode(parseInt(hex.slice(index, index + 2), 16));
+      }
+      text = decoded;
+    }
+    text = text.replace(/^\d{2}\s+/u, '');
+    return /^[a-f0-9]{32}$/iu.test(text) ? text.toLowerCase() : '';
+  }
+
+  function readKey() {
+    var key = normalizeKey(keyInput.value);
+    if (!key) return '';
+    keyInput.value = key;
+    try {
+      localStorage.setItem(STORAGE_KEY, key);
+    } catch (error) {
+      // 忽略本地存储失败。
+    }
+    return key;
+  }
+
+  function initKey() {
+    var saved = '';
+    try {
+      saved = localStorage.getItem(STORAGE_KEY) || '';
+    } catch (error) {
+      saved = '';
+    }
+    var params = new URLSearchParams(location.search);
+    var fromUrl = params.get('key');
+    var key = normalizeKey(fromUrl || saved || DEFAULT_KEY);
+    keyInput.value = key || DEFAULT_KEY;
+    if (fromUrl) {
+      try {
+        history.replaceState(null, '', location.pathname + location.hash);
+      } catch (error) {
+        // 忽略历史记录替换失败。
+      }
+    }
+  }
+
+  function showToast(text, kind) {
+    toast.textContent = text;
+    toast.className = 'toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toast.className = 'toast';
+    }, 4200);
+  }
+
+  function describeError(code) {
+    if (code === 'screen_offline') {
+      return {
+        state: 'offline',
+        label: '离线',
+        detail: '该工作站没有在线的数字人语音会话，请打开或刷新该屏页面。'
+      };
+    }
+    if (code === 'multiple_sessions') {
+      return {
+        state: 'multiple',
+        label: '多开',
+        detail: '该工作站开了多个数字人页面，请只保留一个。'
+      };
+    }
+    if (code === 'unknown_point') {
+      return {
+        state: 'error',
+        label: '无效点',
+        detail: '服务器无法识别该点号。'
+      };
+    }
+    return {
+      state: 'error',
+      label: '失败',
+      detail: code || '服务器返回异常。'
+    };
+  }
+
+  function toastKind(state) {
+    if (state === 'ok' || state === 'already') return 'ok';
+    if (state === 'offline') return 'warn';
+    return 'error';
+  }
+
+  async function sendPoint(station, actionIndex, tile) {
+    if (tile.dataset.busy === '1') return;
+    var key = readKey();
+    if (!key) {
+      showToast('请先填写 32 位中控控制码', 'warn');
+      keyInput.focus();
+      return;
+    }
+    var point = station.points[actionIndex];
+    var action = LABELS[actionIndex];
+    tile.dataset.busy = '1';
+    tile.disabled = true;
+    tile.dataset.state = 'sending';
+    tile.querySelector('.point-state').textContent = '发送中';
+    var startedAt = Date.now();
+    var result;
+    try {
+      var response = await fetch('/api/avatar-control/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ point: point, key: key })
+      });
+      var data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (!response.ok) {
+        if (response.status === 403) {
+          result = { state: 'badkey', label: '控制码错', detail: (data && data.error) || '控制码不正确。' };
+        } else {
+          result = { state: 'error', label: '失败', detail: (data && data.error) || ('服务器返回 HTTP ' + response.status) };
+        }
+      } else if (!data || data.ok !== true) {
+        result = describeError(data && data.error);
+      } else if (data.dispatched) {
+        result = { state: 'ok', label: '已发送', detail: '指令已交给目标屏，请观察画面或听播报。' };
+      } else {
+        result = { state: 'already', label: '已在状态', detail: '目标已处于该指令要求的状态，本次未重复执行。' };
+      }
+    } catch (error) {
+      result = { state: 'error', label: '连接失败', detail: '连接失败，请检查现场网络或服务器。' };
+    }
+    setStatus(point, result.state, result.label, result.detail);
+    addLog(station, point, action, result.state, result.label + '：' + result.detail, startedAt);
+    showToast(station.name + ' · ' + point + ' ' + action + '：' + result.label, toastKind(result.state));
+    tile.disabled = false;
+    delete tile.dataset.busy;
+  }
+
+  function addLog(station, point, action, state, text, timestamp) {
+    logEntries.unshift({
+      station: station.name,
+      ip: station.ip,
+      point: point,
+      action: action,
+      state: state,
+      text: text,
+      at: timestamp || Date.now()
+    });
+    if (logEntries.length > 60) logEntries.length = 60;
+    renderLog();
+  }
+
+  function renderLog() {
+    var list = document.getElementById('log-list');
+    list.textContent = '';
+    document.getElementById('log-count').textContent = logEntries.length + ' 条';
+    if (!logEntries.length) {
+      var empty = el('li', 'empty', '还没有测试记录，点击上方点位按钮开始。');
+      list.appendChild(empty);
+      return;
+    }
+    logEntries.forEach(function (entry) {
+      var item = el('li');
+      item.appendChild(el('span', 'log-time', formatTime(entry.at)));
+      var main = el('span', 'log-main');
+      main.appendChild(el('strong', '', entry.station + ' · ' + entry.point + ' ' + entry.action));
+      main.appendChild(el('span', 'log-detail', entry.text));
+      item.appendChild(main);
+      var label = statusFor(entry.point).state === entry.state
+        ? statusFor(entry.point).label
+        : statusLabel(entry.state);
+      item.appendChild(el('span', 'log-badge ' + entry.state, label));
+      list.appendChild(item);
+    });
+  }
+
+  function statusLabel(state) {
+    var labels = {
+      ok: '已发送',
+      already: '已在状态',
+      offline: '离线',
+      error: '失败',
+      badkey: '控制码错',
+      multiple: '多开'
+    };
+    return labels[state] || state;
+  }
+
+  function buildReport() {
+    var passed = 0;
+    var failed = 0;
+    STATIONS.forEach(function (station) {
+      station.points.forEach(function (point) {
+        var state = statusFor(point).state;
+        if (state === 'ok' || state === 'already') passed += 1;
+        else if (state !== 'untested') failed += 1;
+      });
+    });
+    var lines = [];
+    lines.push('数字人点位测试报告');
+    lines.push('时间：' + formatDateTime(Date.now()));
+    lines.push('进度：已测 ' + (passed + failed) + '/' + TOTAL + '，通过 ' + passed + '，异常 ' + failed);
+    lines.push('');
+    STATIONS.forEach(function (station) {
+      lines.push(station.name + '（' + station.ip + '）');
+      lines.push('  麦克风：' + (MIC_LABELS[micStates[station.ip]] || '未检测'));
+      lines.push('  声音：' + (speakerStates[station.ip] ? speakerLabel(speakerStates[station.ip], speakerVolumes[station.ip]) : '未检测'));
+      station.points.forEach(function (point, actionIndex) {
+        var status = statusFor(point);
+        lines.push('  ' + point + '\t' + LABELS[actionIndex] + '\t' + (status.label || '未测') + (status.at ? '\t' + formatDateTime(status.at) : ''));
+      });
+      lines.push('');
+    });
+    lines.push('说明：本页覆盖数字人控制点位 49–90 中的 36 个；点号 65–70 为调度中心音频点位，与 1–48 一样不在此页。每站麦克风按钮控制该工作站系统采集设备；声音按钮控制该工作站系统播放静音，− / + 按钮每次调节 5% 音量。');
+    return lines.join('\n');
+  }
+
+  async function copyReport() {
+    var text = buildReport();
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('测试报告已复制到剪贴板', 'ok');
+    } catch (error) {
+      reportText.value = text;
+      if (typeof reportDialog.showModal === 'function') {
+        reportDialog.showModal();
+      } else {
+        reportText.focus();
+        reportText.select();
+      }
+      setTimeout(function () {
+        reportText.focus();
+        reportText.select();
+      }, 60);
+    }
+  }
+
+  function initEvents() {
+    revealButton.addEventListener('click', function () {
+      if (keyInput.type === 'password') {
+        keyInput.type = 'text';
+        revealButton.textContent = '隐藏';
+      } else {
+        keyInput.type = 'password';
+        revealButton.textContent = '显示';
+      }
+    });
+    keyInput.addEventListener('change', function () {
+      var key = normalizeKey(keyInput.value);
+      if (key) {
+        keyInput.value = key;
+        try {
+          localStorage.setItem(STORAGE_KEY, key);
+        } catch (error) {
+          // 忽略本地存储失败。
+        }
+      }
+      refreshMicStates();
+      refreshSpeakerStates();
+    });
+    document.getElementById('reset').addEventListener('click', function () {
+      if (!confirm('确定清空本机所有点位测试记录？')) return;
+      statuses = {};
+      logEntries = [];
+      try {
+        localStorage.removeItem(STORAGE_STATUS);
+      } catch (error) {
+        // 忽略本地存储失败。
+      }
+      refreshAllStatuses();
+      renderLog();
+      showToast('测试记录已清空', 'warn');
+    });
+    document.getElementById('copy-report').addEventListener('click', copyReport);
+    document.getElementById('close-report').addEventListener('click', function () {
+      reportDialog.close();
+    });
+    document.getElementById('again-copy').addEventListener('click', async function () {
+      try {
+        await navigator.clipboard.writeText(reportText.value);
+        reportDialog.close();
+        showToast('测试报告已复制到剪贴板', 'ok');
+      } catch (error) {
+        showToast('复制失败，请长按文本框全选复制', 'warn');
+      }
+    });
+  }
+
+  function checkService() {
+    fetch('/api/health', { cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('health failed');
+        return response.json();
+      })
+      .then(function (data) {
+        var sessions = typeof data.sessions === 'number' ? data.sessions : '?';
+        serviceText.textContent = '服务正常 · 当前 ' + sessions + ' 个在线语音会话';
+        serviceText.className = 'service ok';
+      })
+      .catch(function () {
+        serviceText.textContent = '服务连接失败，请检查现场网络或服务器';
+        serviceText.className = 'service error';
+      });
+  }
+
+  renderStations();
+  initKey();
+  initEvents();
+  refreshAllStatuses();
+  refreshMicStates();
+  refreshSpeakerStates();
+  renderLog();
+  checkService();
+})();
+</script>
+</body>
+</html>

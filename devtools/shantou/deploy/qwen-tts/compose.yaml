@@ -3,9 +3,17 @@ services:
     image: jiashidun/qwen-tts:20261120-stage
     container_name: jiashidun-qwen-tts
     restart: unless-stopped
-    gpus: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     cpus: 8
     shm_size: 2g
+    environment:
+      QWEN_TTS_TEMPERATURE: "${QWEN_TTS_TEMPERATURE:-0.1}"
     ports:
       - "192.168.112.22:50013:50013"
     volumes:

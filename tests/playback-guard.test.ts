@@ -152,7 +152,7 @@ describe('独立扩音器的播报收音隔离', () => {
     expect(events.some((e) => e.type === 'interrupted')).toBe(true);
     drain();
     await vi.advanceTimersByTimeAsync(1100);
-    expect(events.at(-2)).toMatchObject({ type: 'input-gate', active: false });
+    expect(events.filter(e => e.type === 'input-gate').at(-1)).toMatchObject({ active: false });
     c.handle({ type: 'vad', speaking: true, target: false });
     await vi.advanceTimersByTimeAsync(10);
     expect(streams).toHaveLength(1);

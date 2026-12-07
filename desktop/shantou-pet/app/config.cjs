@@ -8,7 +8,9 @@ const defaults = Object.freeze({
   autoListen: false,
   microphoneGranted: false,
   scale: 1,
+  dialogueWidth: 800,
   position: null,
+  avatarPosition: null,
 });
 function serverUrl(value) {
   if (typeof value !== 'string' || value.length > 2048)
@@ -32,25 +34,35 @@ function serverUrl(value) {
 function readSettings(file) {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const result = { ...defaults, ...editSettings(raw) };
+    const result = { ...defaults, ...editSettings({
+      ...raw, dialogueWidth: isDialogueWidth(raw.dialogueWidth) ? raw.dialogueWidth : defaults.dialogueWidth,
+    }) };
     result.microphoneGranted = raw.microphoneGranted === true;
     if (raw.position && Number.isFinite(raw.position.x) && Number.isFinite(raw.position.y))
       result.position = { x: Math.round(raw.position.x), y: Math.round(raw.position.y) };
+    if (raw.avatarPosition && Number.isFinite(raw.avatarPosition.x) && Number.isFinite(raw.avatarPosition.y))
+      result.avatarPosition = { x: Math.round(raw.avatarPosition.x), y: Math.round(raw.avatarPosition.y) };
     return result;
   } catch {
     return { ...defaults };
   }
 }
+function isDialogueWidth(value) {
+  return Number.isInteger(value) && value >= 360 && value <= 1440;
+}
 function editSettings(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('设置格式无效。');
   const scale = Number(raw.scale ?? defaults.scale);
   if (![0.8, 1, 1.25, 1.5].includes(scale)) throw new Error('请选择支持的桌宠大小。');
+  const dialogueWidth = raw.dialogueWidth ?? defaults.dialogueWidth;
+  if (!isDialogueWidth(dialogueWidth)) throw new Error('对话弹窗宽度请输入 360 至 1440 的整数。');
   return {
     serverUrl: serverUrl(raw.serverUrl ?? defaults.serverUrl),
     alwaysOnTop: raw.alwaysOnTop !== false,
     launchAtLogin: raw.launchAtLogin === true,
     autoListen: raw.autoListen === true,
     scale,
+    dialogueWidth,
   };
 }
 function writeSettings(file, settings) {

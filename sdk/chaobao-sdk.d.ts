@@ -10,6 +10,12 @@ type WorkstationAudioStatus =
 export type AssistantState =
   'IDLE' | 'CANDIDATE' | 'LISTENING' | 'THINKING' | 'SPEAKING' | 'INTERRUPT';
 export type ChaobaoConnection = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed';
+export type ToolProgress = {
+  toolId: string;
+  name: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'finished';
+  elapsedMs: number;
+};
 export type ChaobaoMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -48,7 +54,7 @@ export type AppConfig = {
   qaProvider: 'demo' | 'openai' | 'yuxi';
   wakeWord: string;
   followupMs: number;
-  /** 每次提问都要先唤醒（不能免唤醒追问 / 打断）。 */
+  /** 回答中需要唤醒才能语音打断；回答结束仍开放 followupMs 续问窗口。 */
   wakeRequired?: boolean;
   wakeAck?: string;
   /** 回答中再次唤醒后的应答，逗号分隔；为空时沿用 wakeAck。 */
@@ -103,6 +109,9 @@ export type ChaobaoOptions = {
   guardLocalWakePlayback?: boolean;
   /** 回答预缓冲，优先保证语音连续播放。 */
   stableSpeech?: boolean;
+  /** 请求语音回答携带可渲染的图表。 */
+  answerCharts?: boolean;
+  followSpokenCaptions?: boolean;
   /** 超宝服务地址，如 https://chaobao.example.com 或 /chaobao；缺省为当前页面同源。 */
   baseUrl?: string;
   /** 断线自动重连，默认 true。 */
@@ -111,12 +120,14 @@ export type ChaobaoOptions = {
   rememberVoice?: boolean;
 };
 export type ChaobaoEventMap = {
+  tool: ToolProgress & { type: 'tool'; turnId: string };
   question: { turnId: string; text: string };
-  state: { state: AssistantState; followupUntil?: number };
+  state: { state: AssistantState; followupUntil?: number; interaction?: 'wake-required' | 'followup' | 'listening' | 'confirming' | 'thinking' | 'speaking' | 'interrupted' | 'playback' | 'paused'; serverNow?: number };
   transcript: { text: string; final: boolean };
   messages: ChaobaoMessage[];
   delta: { turnId: string; text: string };
   done: { turnId: string; text: string };
+  captionPosition: { turnId: string; start: number; end: number } | null;
   /** 播报音量 0~1，驱动口型 */
   level: number;
   audio: AudioStatus;
@@ -126,6 +137,7 @@ export type ChaobaoEventMap = {
   wake: { chime: boolean };
   notice: string;
   error: string;
+  connectionError: string;
   metrics: { name: string; ms: number };
   event: ServerEvent;
 };
@@ -162,6 +174,7 @@ export declare class ChaobaoAssistant {
   /** 停止当前回答 */
   stop(): void;
   /** 清空对话 */
+  clearContext(): void;
   reset(): void;
   destroy(): Promise<void>;
 }

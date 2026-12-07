@@ -11,11 +11,13 @@ import { kwsTokens, unmatchedPinyin, wakeList } from './audio.js';
 import { Conversation } from './engine.js';
 import { createLLMProvider, createProviders } from './providers/index.js';
 import { createQARouter } from './qa.js';
+import { createQASso } from './qa-sso.js';
 import { clientEventSchema, type ServerEvent } from '../shared/protocol.js';
 import { joinAgent, token } from './livekit.js';
 import { SemanticPolicy } from './semantic.js';
 import { OpenAILLM } from './providers/llm.js';
 import {
+  avatarPointIp,
   avatarScreenIp,
   isAvatarControlPoint,
   listenForAvatarControl,
@@ -23,17 +25,51 @@ import {
   validControlKey,
   type AvatarPacketReceipt,
 } from './avatar-control.js';
-import { readWorkstationAudio } from './workstation-audio.js';
+import {
+  changeWorkstationVolume,
+  readWorkstationAudio,
+  readWorkstationMicrophone,
+  readWorkstationSpeaker,
+  setWorkstationMicrophone,
+  setWorkstationSpeaker,
+} from './workstation-audio.js';
 import { loadWakeAck } from './wake-ack.js';
-import { createVoicePointTrigger } from './voice-point-rules.js';
+import { collectKeywords, createVoicePointTrigger } from './voice-point-rules.js';
+import { correctTranscript, type AsrCorrectionOptions } from './asr-glossary.js';
 
-const onVoiceQuestion = config.VOICE_POINT_RULES_FILE
-  ? createVoicePointTrigger(JSON.parse(readFileSync(config.VOICE_POINT_RULES_FILE, 'utf8')), {
-      host: config.VOICE_POINT_UDP_HOST,
-      port: config.VOICE_POINT_UDP_PORT,
-      payload: config.VOICE_POINT_UDP_PAYLOAD,
-    })
+const voiceRules: unknown = config.VOICE_POINT_RULES_FILE
+  ? JSON.parse(readFileSync(config.VOICE_POINT_RULES_FILE, 'utf8'))
   : undefined;
+const onVoiceQuestion = voiceRules
+  ? createVoicePointTrigger(
+      voiceRules,
+      {
+        host: config.VOICE_POINT_UDP_HOST,
+        port: config.VOICE_POINT_UDP_PORT,
+        payload: config.VOICE_POINT_UDP_PAYLOAD,
+      },
+      { fuzzy: config.VOICE_POINT_FUZZY === 'true' },
+    )
+  : undefined;
+// 纠错词表 = 切屏指令里的专有名词 + 额外补充；只允许把识别片段改成这些词。
+const asrCorrection: AsrCorrectionOptions | undefined =
+  config.ASR_CORRECT === 'true' && config.ASR_CORRECT_URL
+    ? {
+        url: config.ASR_CORRECT_URL,
+        model: config.ASR_CORRECT_MODEL,
+        apiKey: config.ASR_CORRECT_API_KEY || undefined,
+        timeoutMs: config.ASR_CORRECT_TIMEOUT_MS,
+        maxChars: config.ASR_CORRECT_MAX_CHARS,
+        terms: [
+          ...new Set([
+            ...(voiceRules ? collectKeywords(voiceRules) : []),
+            ...config.ASR_CORRECT_TERMS.split(/[,，]/)
+              .map((term) => term.trim())
+              .filter(Boolean),
+          ]),
+        ],
+      }
+    : undefined;
 const app = express();
 const server = createServer(app);
 app.disable('x-powered-by');
@@ -56,9 +92,23 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   next();
 });
+// 统一门户单点登录：先挂 /api/qa/sso，登录接口本身不能要求登录。
+const qaSso = createQASso({
+  enabled: config.QA_SSO_ENABLED === 'true',
+  baseUrl: config.QA_SSO_BASE_URL,
+  clientId: config.QA_SSO_CLIENT_ID,
+  clientSecret: config.QA_SSO_CLIENT_SECRET,
+  redirectUri: config.QA_SSO_REDIRECT_URI,
+  sessionSecret: config.QA_SSO_SESSION_SECRET,
+  allowedIds: config.QA_SSO_ALLOWED_IDS,
+  names: config.QA_SSO_NAMES,
+  sessionTtlSeconds: config.QA_SSO_SESSION_TTL,
+});
+app.use('/api/qa/sso', qaSso.router);
 // 文字页的多轮上下文独立解析；其余接口保持原来的 8kb 上限。
 app.use(
   '/api/qa',
+  qaSso.requireUser,
   express.json({ limit: '64kb' }),
   createQARouter(() => createLLMProvider(config, 'text')),
 );
@@ -122,6 +172,116 @@ app.post('/api/avatar-control/test', async (req, res) => {
     res.json(await sendAvatarTestPoint(config.AVATAR_UDP_PORT, point.data, config.AVATAR_UDP_KEY));
   } catch {
     res.status(502).json({ error: '中控 UDP 服务未响应，请检查服务器' });
+  }
+});
+const avatarMicrophoneSchema = z.object({
+  point: avatarTestPointSchema,
+  enabled: z.boolean().optional(),
+});
+app.post('/api/avatar-control/microphone', async (req, res) => {
+  const parsed = avatarMicrophoneSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: '点号格式不正确' });
+    return;
+  }
+  const ip = avatarPointIp(parsed.data.point);
+  if (!ip) {
+    res.status(400).json({ error: '点号格式不正确' });
+    return;
+  }
+  try {
+    if (parsed.data.enabled === undefined) {
+      const result = await readWorkstationMicrophone(ip);
+      if (!result.reachable) {
+        res.status(502).json({ ok: false, error: '工作站音频服务未响应' });
+        return;
+      }
+      res.json({ ok: true, point: parsed.data.point, ip, microphone: result.state });
+      return;
+    }
+    const result = await setWorkstationMicrophone(ip, parsed.data.enabled);
+    res.json({
+      ok: true,
+      point: parsed.data.point,
+      ip,
+      microphone: result.state,
+      enabled: parsed.data.enabled,
+    });
+  } catch {
+    res.status(502).json({ ok: false, error: '工作站音频服务未响应' });
+  }
+});
+const avatarSpeakerSchema = z.object({
+  point: avatarTestPointSchema,
+  enabled: z.boolean().optional(),
+});
+app.post('/api/avatar-control/speaker', async (req, res) => {
+  const parsed = avatarSpeakerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: '点号格式不正确' });
+    return;
+  }
+  const ip = avatarPointIp(parsed.data.point);
+  if (!ip) {
+    res.status(400).json({ error: '点号格式不正确' });
+    return;
+  }
+  try {
+    if (parsed.data.enabled === undefined) {
+      const result = await readWorkstationSpeaker(ip);
+      if (!result.reachable) {
+        res.status(502).json({ ok: false, error: '工作站音频服务未响应' });
+        return;
+      }
+      res.json({
+        ok: true,
+        point: parsed.data.point,
+        ip,
+        speaker: result.state,
+        volume: result.volume,
+      });
+      return;
+    }
+    const result = await setWorkstationSpeaker(ip, parsed.data.enabled);
+    res.json({
+      ok: true,
+      point: parsed.data.point,
+      ip,
+      speaker: result.state,
+      volume: result.volume,
+      enabled: parsed.data.enabled,
+    });
+  } catch {
+    res.status(502).json({ ok: false, error: '工作站音频服务未响应' });
+  }
+});
+const avatarVolumeSchema = z.object({
+  point: avatarTestPointSchema,
+  delta: z.number().int().min(-100).max(100).refine((value) => value !== 0),
+});
+app.post('/api/avatar-control/volume', async (req, res) => {
+  const parsed = avatarVolumeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: '点号或音量不正确' });
+    return;
+  }
+  const ip = avatarPointIp(parsed.data.point);
+  if (!ip) {
+    res.status(400).json({ error: '点号或音量不正确' });
+    return;
+  }
+  try {
+    const result = await changeWorkstationVolume(ip, parsed.data.delta);
+    res.json({
+      ok: true,
+      point: parsed.data.point,
+      ip,
+      speaker: result.state,
+      volume: result.volume,
+      delta: parsed.data.delta,
+    });
+  } catch {
+    res.status(502).json({ ok: false, error: '工作站音频服务未响应' });
   }
 });
 const pcmField = z
@@ -320,21 +480,40 @@ app.post('/api/sessions', (req, res) => {
         .map((s) => s.trim())
         .filter(Boolean),
       thinkingAck: config.THINKING_ACK,
+      preferTtsSentence: config.TTS_SENTENCE_MODE === 'sentence',
+      ttsBatchSentences: config.TTS_BATCH_SENTENCES,
+      ttsBatchMaxChars: config.TTS_BATCH_MAX_CHARS,
       onVoiceQuestion: (text, report) => {
         if (onVoiceQuestion) onVoiceQuestion(text, screenIp, report);
         else report({ status: 'disabled', screenIp, matches: [] });
       },
+      correct: asrCorrection
+        ? (text: string) => correctTranscript(text, asrCorrection)
+        : undefined,
       followupMs: config.FOLLOWUP_MS,
+      answerCharts: req.body?.answerCharts === true,
       wakeRequired: config.WAKE_REQUIRED === 'true',
       stableSpeech: config.PROVIDER === 'local' && req.body?.stableSpeech === true,
       longTtsPrebuffer:
         config.PROVIDER === 'local' && config.LOCAL_TTS_LONG_PREBUFFER === 'true',
+      edgeTrim:
+        config.TTS_EDGE_TRIM === 'true'
+          ? {
+              leadMs: config.TTS_EDGE_LEAD_MS,
+              tailMs: config.TTS_EDGE_TAIL_MS,
+              thresholdDb: config.TTS_EDGE_THRESHOLD_DB,
+            }
+          : false,
+      prebufferMs: config.SPEECH_PREBUFFER_MS,
+      prebufferTimeoutMs: config.SPEECH_PREBUFFER_TIMEOUT_MS,
       missLog: config.WAKE_MISS_LOG === 'true',
       asrWakeFallback: config.WAKE_ASR_FALLBACK === 'true',
       listenMs: config.WAKE_LISTEN_MS,
       playbackInputGuard: config.PLAYBACK_INPUT_GUARD === 'true',
       playbackWakeInterrupt: config.PLAYBACK_WAKE_INTERRUPT === 'true',
       playbackInputTailMs: config.PLAYBACK_INPUT_TAIL_MS,
+      // 投资建设屏双 USB 音频链路实测回录晚约 1.27s；覆盖延迟和短尾音。
+      wakeAckTailMs: screenIp === '192.168.112.150' ? 1700 : 0,
       wakeAckRecording,
       wakeAckDelayMs: config.WAKE_ACK_DELAY_MS,
       incompleteMs: config.INCOMPLETE_PAUSE_MS,
@@ -436,7 +615,7 @@ server.on('upgrade', (req, socket, head) => {
     session.events.add(ws);
     session.disconnectedAt = undefined;
     ws.on('pong', () => awaitingPong.delete(ws));
-    ws.send(JSON.stringify({ type: 'state', state: session.engine.state }));
+    for (const event of session.engine.getStatusEvents()) ws.send(JSON.stringify(event));
     let count = 0,
       windowStart = Date.now();
     ws.on('message', (data) => {

@@ -1,0 +1,109 @@
+--- a/server/routers/openapi_agent_router.py
++++ b/server/routers/openapi_agent_router.py
+@@ -61,6 +61,7 @@
+         description="终端用户门户工号（11 位数字）；可选，不传则按发布 Key 服务身份执行",
+     )
+     stream: bool = False
++    cancel_on_disconnect: bool = False
+     metadata: dict[str, Any] | None = None
+     thread_id: str | None = Field(default=None, max_length=128)
+ 
+@@ -174,6 +175,7 @@
+             agent_slug=agent_slug,
+             input_text=payload.input,
+             stream=bool(payload.stream),
++            cancel_on_disconnect=payload.cancel_on_disconnect,
+             external_user=payload.user,
+             metadata=payload.metadata,
+             principal=principal,
+--- a/package/yuxi/services/openapi_agent_service.py
++++ b/package/yuxi/services/openapi_agent_service.py
+@@ -9,6 +9,8 @@
+ import time
+ import uuid
+ from typing import Any
++
++import anyio
+ 
+ from fastapi import HTTPException
+ from fastapi.responses import StreamingResponse
+@@ -25,6 +27,7 @@
+ from yuxi.services.agent_publication_service import ApiPublicationPrincipal
+ from yuxi.services.agent_run_service import (
+     await_agent_run_result,
++    cancel_agent_run_view,
+     create_agent_run_view,
+     stream_agent_run_events,
+ )
+@@ -310,6 +313,7 @@
+     agent_slug: str,
+     input_text: str,
+     stream: bool,
++    cancel_on_disconnect: bool = False,
+     external_user: str | None,
+     metadata: dict[str, Any] | None,
+     principal: ApiPublicationPrincipal,
+@@ -423,12 +427,12 @@
+             final_error_code = "stream_incomplete"
+             terminal_run_status: str | None = None
+             emit_end_event = False
+-            # 流式首包：先给出会话标题与本轮开始时间，便于外部系统不依赖同步 JSON。
+-            yield (
+-                "event: conversation\n"
+-                f"data: {json.dumps({'thread_id': thread_id, 'run_id': run_id, 'request_id': request_id, 'title': conversation_title, 'started_at': format_shanghai_datetime(started_at)}, ensure_ascii=False)}\n\n"
+-            )
+             try:
++                # 流式首包：先给出会话标题与本轮开始时间，便于外部系统不依赖同步 JSON。
++                yield (
++                    "event: conversation\n"
++                    f"data: {json.dumps({'thread_id': thread_id, 'run_id': run_id, 'request_id': request_id, 'title': conversation_title, 'started_at': format_shanghai_datetime(started_at)}, ensure_ascii=False)}\n\n"
++                )
+                 async for chunk in stream_agent_run_events(
+                     run_id=run_id,
+                     after_seq="0-0",
+@@ -452,14 +456,26 @@
+                 final_status_code, final_error_code = 500, "stream_error"
+                 raise
+             finally:
+-                await _update_call_log(
+-                    request_id=request_id,
+-                    status_code=final_status_code,
+-                    error_code=final_error_code,
+-                    latency_ms=int((time.perf_counter() - started) * 1000),
+-                    thread_id=thread_id,
+-                    run_id=run_id,
+-                )
++                # 数字人语音请求主动选择断开即取消；普通调用仍可后台继续运行。
++                with anyio.move_on_after(5, shield=True) as cleanup:
++                    if cancel_on_disconnect and terminal_run_status is None:
++                        try:
++                            async with pg_manager.get_async_session_context() as cancel_db:
++                                await cancel_agent_run_view(
++                                    run_id=run_id, current_uid=acting_uid, db=cancel_db
++                                )
++                        except Exception:
++                            logger.exception("Failed to cancel disconnected OpenAPI run %s", run_id)
++                    await _update_call_log(
++                        request_id=request_id,
++                        status_code=final_status_code,
++                        error_code=final_error_code,
++                        latency_ms=int((time.perf_counter() - started) * 1000),
++                        thread_id=thread_id,
++                        run_id=run_id,
++                    )
++                if cleanup.cancel_called:
++                    logger.error("OpenAPI disconnected run cleanup timed out: %s", run_id)
+             if emit_end_event:
+                 ended_at = utc_now_naive()
+                 yield (
+--- a/package/yuxi/services/chat_service.py
++++ b/package/yuxi/services/chat_service.py
+@@ -1327,7 +1327,7 @@
+             return []
+         try:
+             retriever = target["retriever"]
+-            r = await retriever(query) if inspect.iscoroutinefunction(retriever) else retriever(query)
++            r = await retriever(query) if inspect.iscoroutinefunction(retriever) else await asyncio.to_thread(retriever, query)
+             results = (r.get("results") or [])[:max_per_kb]
+             for chunk in results:
+                 chunk["_kb_name"] = kb.get("name", kb_id)

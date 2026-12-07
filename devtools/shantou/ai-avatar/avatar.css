@@ -34,6 +34,43 @@ body {
   display: block;
   overflow: visible;
 }
+.conversation-status {
+  position: absolute;
+  bottom: 8px;
+  right: 12px;
+  z-index: 3;
+  width: 216px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid #8bdfff66;
+  border-radius: 9px;
+  background: #06233ee6;
+  box-shadow: inset 0 0 12px #30a9db15, 0 0 12px #24aeed26;
+  color: #ecf9ff;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: .5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.conversation-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #97b1c9;
+}
+.conversation-status b { color: #8dffe4; font-variant-numeric: tabular-nums; }
+.conversation-status b:empty { display: none; }
+.conversation-status[data-state='FOLLOWUP'] { border-color: #6effc599; }
+.conversation-status[data-state='FOLLOWUP'] i,
+.conversation-status[data-state='LISTENING'] i { background: #77ffd4; box-shadow: 0 0 8px #77ffd4; }
+.conversation-status[data-state='THINKING'] i,
+.conversation-status[data-state='SPEAKING'] i { background: #91bdff; box-shadow: 0 0 8px #91bdff; }
+.conversation-status[data-state='ERROR'] i { background: #ff8a94; }
 /* 图标独立定位，头像和底座保持原有布局。 */
 .audio-status {
   position: absolute;

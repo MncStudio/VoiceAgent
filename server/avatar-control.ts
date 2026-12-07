@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import type { AssistantState, ClientEvent } from '../shared/protocol.js';
 
-// 单独登记每组的唤醒点。65–70 已分配给调度中心音频服务。
+// 单独登记每组的唤醒点。65–70 是调度中心音频点，由本服务转发到调度中心工作站。
 const screenWakePoints = new Map<number, string>([
   [49, '192.168.112.2'],
   [51, '192.168.112.12'],
@@ -12,12 +12,12 @@ const screenWakePoints = new Map<number, string>([
   [59, '192.168.112.10'],
   [61, '192.168.112.13'],
   [63, '192.168.112.150'],
-  [71, '192.168.110.170'],
+  [71, '193.168.1.99'],
 ]);
 const captionPoints = new Map([...screenWakePoints.values()].map((ip, index) => [73 + index * 2, ip]));
 const screenIps = new Set(screenWakePoints.values());
 
-function avatarPointIp(point: number) {
+export function avatarPointIp(point: number) {
   return Number.isInteger(point) ? (point >= 73 ? captionPoints : screenWakePoints).get(point % 2 === 0 ? point - 1 : point) : undefined;
 }
 
@@ -77,15 +77,43 @@ export type AvatarPacketReceipt = {
   result: string;
 };
 
+export type AudioForwardTarget = { host: string; port: number; timeoutMs?: number };
+
+const audioPoints = new Set([65, 66, 67, 68, 69, 70]);
+export const defaultAudioForwardTarget: AudioForwardTarget = { host: '193.168.1.99', port: 8765, timeoutMs: 2500 };
+
+function forwardAudioPoint(point: number, target: AudioForwardTarget): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const client = createSocket('udp4');
+    let settled = false;
+    const finish = (error?: Error, reply?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      client.close();
+      if (error) reject(error);
+      else resolve(reply!);
+    };
+    const timeout = setTimeout(
+      () => finish(new Error('调度中心音频服务未响应')),
+      target.timeoutMs ?? 2500,
+    );
+    client.once('error', (error) => finish(error));
+    client.once('message', (message) => finish(undefined, message.toString()));
+    client.connect(target.port, target.host, () => client.send(String(point)));
+  });
+}
+
 export function listenForAvatarControl(
   port: number,
   key: string,
   targets: (ip: string) => Target[],
   onReceive?: (receipt: AvatarPacketReceipt) => void,
+  audioTarget: AudioForwardTarget = defaultAudioForwardTarget,
 ) {
   const socket = createSocket('udp4');
   socket.on('error', (error) => console.error('[avatar-control]', error.message));
-  socket.on('message', (message, peer) => {
+  socket.on('message', async (message, peer) => {
     const receipt = (result: string, point?: number) =>
       onReceive?.({
         receivedAt: Date.now(),
@@ -101,6 +129,26 @@ export function listenForAvatarControl(
       return;
     }
     const text = message.toString('utf8').trim();
+    // 音频点只发点号；也接受带控制码的写法，转发时统一去掉控制码。
+    const audioMatch = /^(\d{2})(?: ([a-f0-9]{32}))?$/u.exec(text);
+    const audioPoint = audioMatch ? Number(audioMatch[1]) : undefined;
+    if (audioPoint !== undefined && audioPoints.has(audioPoint)) {
+      if (audioMatch?.[2] && !validControlKey(audioMatch[2], key)) {
+        receipt('bad_key', audioPoint);
+        socket.send(JSON.stringify({ ok: false, point: audioPoint, error: 'bad_key' }), peer.port, peer.address);
+        return;
+      }
+      try {
+        const reply = await forwardAudioPoint(audioPoint, audioTarget);
+        receipt('audio_forwarded', audioPoint);
+        socket.send(reply, peer.port, peer.address);
+      } catch (error) {
+        const messageText = error instanceof Error ? error.message : '调度中心音频服务未响应';
+        receipt('audio_failed', audioPoint);
+        socket.send(JSON.stringify({ ok: false, point: audioPoint, error: messageText }), peer.port, peer.address);
+      }
+      return;
+    }
     const match = /^(\d{2}) ([a-f0-9]{32})$/u.exec(text);
     if (!match) {
       const point = /^\d{2}(?=\s|$)/u.exec(text);
@@ -132,7 +180,7 @@ export function listenForAvatarControl(
       socket.send(JSON.stringify({ ok: false, point, error }), peer.port, peer.address);
       return;
     }
-    const active = target.state !== 'IDLE' && target.state !== 'THINKING';
+    const active = target.state !== 'IDLE';
     const dispatched = captions || action === 'wake' || active;
     if (dispatched) {
       target.handle(

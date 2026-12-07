@@ -31,6 +31,7 @@
         margin-bottom: 9px;
       }
       input[type='url'],
+      input[type='number'],
       select {
         font: inherit;
         background: white;
@@ -53,10 +54,11 @@
         gap: 15px;
         margin: 17px 0;
       }
-      .row select {
+      .row select,
+      .row input[type='number'] {
         width: 135px;
       }
-      .row input {
+      .row input[type='checkbox'] {
         accent-color: #275da3;
         width: 16px;
         height: 16px;
@@ -127,6 +129,11 @@
           <option value="1.5">更大 · 150%</option>
         </select>
       </div>
+      <div class="row">
+        <label for="dialogue-width">对话弹窗宽度（像素）</label>
+        <input id="dialogue-width" type="number" min="360" max="1440" step="1" required aria-describedby="dialogue-width-hint" />
+      </div>
+      <small id="dialogue-width-hint">可填 360–1440，默认 800。实际宽度随桌宠大小和屏幕空间调整。</small>
       <div class="row">
         <label><input id="top" type="checkbox" />始终显示在其他窗口上方</label>
       </div>

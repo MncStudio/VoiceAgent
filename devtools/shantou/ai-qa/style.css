@@ -188,6 +188,39 @@ a {
   font-size: 12px;
   color: #7d8da1;
 }
+.topbar > .topbar-right {
+  gap: 12px;
+}
+.account {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #5b6b7f;
+}
+.account:not([hidden]) {
+  display: inline-flex;
+}
+.account-name {
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-logout {
+  padding: 4px 9px;
+  border: 1px solid #e0e8f2;
+  border-radius: 4px;
+  background: #f7fafd;
+  color: #5b6b7f;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.account-logout:hover {
+  color: var(--blue);
+  border-color: #c9d9ec;
+}
 .mobile-new {
   display: none;
 }
@@ -488,6 +521,9 @@ textarea::placeholder {
     content: '陕投集团 · ';
   }
   .desktop-status {
+    display: none;
+  }
+  .account-name {
     display: none;
   }
   .mobile-new {

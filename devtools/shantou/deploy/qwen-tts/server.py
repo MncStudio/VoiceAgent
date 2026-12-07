@@ -9,6 +9,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from email.parser import BytesParser
 from email.policy import default
 
+def generation_options():
+    # Explicit call arguments are required: the accelerated streamer has its own
+    # defaults and does not read sampling settings from generation_config.json.
+    temperature = float(os.environ.get("QWEN_TTS_TEMPERATURE", "0.1"))
+    if not 0.1 <= temperature <= 1.5:
+        raise ValueError("QWEN_TTS_TEMPERATURE must be between 0.1 and 1.5")
+    return dict(temperature=temperature, top_k=50, top_p=1.0, do_sample=True)
+
 def stream_with_tempo(generator, pipe):
     import numpy as np
     process = subprocess.Popen(
@@ -64,6 +72,7 @@ def stream_with_tempo(generator, pipe):
             process.stdin.close()
 
 def worker(tasks, ready):
+    options = generation_options()
     import numpy as np
     import torch
     from faster_qwen3_tts import FasterQwen3TTS
@@ -74,7 +83,8 @@ def worker(tasks, ready):
     )
     model.warmup()
     for _ in model.generate_custom_voice_streaming(
-        text="你好。", speaker="Serena", language="Chinese", chunk_size=12, max_new_tokens=100
+        text="你好。", speaker="Serena", language="Chinese", chunk_size=12, max_new_tokens=100,
+        **options,
     ):
         pass
     ready.put(True)
@@ -85,6 +95,7 @@ def worker(tasks, ready):
             generator = model.generate_custom_voice_streaming(
                 text=text, speaker="Serena", language="Chinese",
                 chunk_size=12, max_new_tokens=800,
+                **options,
             )
             stream_with_tempo(generator, pipe)
             pipe.send(None)
@@ -176,6 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             slots.release()
 
 if __name__ == "__main__":
+    generation_options()  # Fail fast on bad settings before spawning workers.
     context = mp.get_context("spawn")
     tasks = context.Queue(maxsize=8)
     ready = context.Queue()

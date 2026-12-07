@@ -464,17 +464,19 @@ describe('说一半想一想不抢答', () => {
     expect(asked).toEqual(['帮我查询A01的库存']);
   });
 });
-describe('每次提问都要先唤醒（WAKE_REQUIRED）', () => {
-  it('回答结束直接待命，不开追问窗口，开口也不识别', async () => {
-    const { c, events, opened } = harness({ wakeRequired: true });
+describe('回答中需要唤醒打断（WAKE_REQUIRED）', () => {
+  it('回答结束开放限时续问，未攒够声纹的短句也能先开始识别', async () => {
+    const { c, events, opened } = harness({ wakeRequired: true, followupMs: 10000 });
     c.handle({ type: 'text', text: '天气' });
     await wait(50);
     expect(c.state).toBe('IDLE');
-    expect(events.filter((e) => e.type === 'state').at(-1)).toMatchObject({ followupUntil: 0 });
+    const state = events.filter((e) => e.type === 'state').at(-1);
+    if (state?.type !== 'state') throw new Error('未下发回答后的状态');
+    expect(state.followupUntil).toBeGreaterThan(Date.now() + 9000);
     c.handle({ type: 'vad', speaking: true, target: false });
     await wait(20);
-    expect(opened).toHaveLength(0);
-    expect(c.state).toBe('IDLE');
+    expect(opened).toHaveLength(1);
+    expect(c.state).toBe('LISTENING');
   });
   it('回答中本人开口不打断', async () => {
     let signal: AbortSignal | undefined;
@@ -586,12 +588,12 @@ describe('思考中声纹续问与关键词打断', () => {
     expect(opened).toHaveLength(0);
     expect(aborted()).toBe(false);
   });
-  it('思考中说“别说了 / 暂停”立即停止', async () => {
+  it('思考中点击打断立即取消回答并恢复聆听', async () => {
     const { c, aborted } = await thinking();
     c.handle({ type: 'interrupt', reason: 'stop' });
     await wait(20);
     expect(aborted()).toBe(true);
-    expect(c.state).toBe('IDLE');
+    expect(c.state).toBe('LISTENING');
   });
 });
 describe('回答中再次唤醒', () => {

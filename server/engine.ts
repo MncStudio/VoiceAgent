@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MicrophoneTest } from './mic-test.js';
+import { AnswerChartStream, CHART_PROMPT } from './answer-chart.js';
 import type { AssistantState, ClientEvent, Message, ServerEvent, VoicePointResult } from '../shared/protocol.js';
 import type { Providers, ASRStream } from './providers/types.js';
 import {
@@ -17,6 +18,8 @@ import {
 } from './audio.js';
 import type { SemanticPolicy } from './semantic.js';
 import { AsyncQueue, Semaphore, prebufferSpeech } from './providers/queue.js';
+import { trimPcmEdges, trimPcmStream } from './providers/pcm-edges.js';
+import type { PcmEdgeTrimOptions } from './providers/pcm-edges.js';
 import type { WakeAckRecording } from './wake-ack.js';
 export interface AudioOutput {
   write(pcm: Buffer, signal: AbortSignal): Promise<void>;
@@ -100,6 +103,7 @@ export class Conversation {
   private ackDone?: Promise<void>;
   private waitingForAck = false;
   private inputGate?: { token: number; id: string; label: string; wakeAllowed: boolean; tailMs: number };
+  private silentGate?: { host: string; point: string };
   private inputGateToken = 0;
   private inputGateRelease?: Promise<void>;
   private isolatedWake?: AbortController;
@@ -124,6 +128,7 @@ export class Conversation {
   private lastRaw = '';
   /** 刚播过的应答文本，识别结果开头若是它的回声需去掉。 */
   private ackEcho = '';
+  private ackEchoVariantsUntil = 0;
   /** 当前这句话说完后的整句声纹结果。 */
   private verdict?: { match: boolean; score?: number; speechMs?: number };
   private noSpeechMs = 6000;
@@ -163,10 +168,23 @@ export class Conversation {
       rewakeAck?: string[];
       followupMs: number;
       thinkingAck?: string;
+      preferTtsSentence?: boolean;
+      /** 连续几句并成一次 TTS 请求（音色/语调更连贯）；1 = 逐句，旧行为。 */
+      ttsBatchSentences?: number;
+      /** 合并批次的最大字数；到上限先发当前批次。 */
+      ttsBatchMaxChars?: number;
       onVoiceQuestion?: (text: string, report: (result: VoicePointResult) => void) => void;
+      /** 识别结果进入问答前做一次受限纠错（现场同音字多）；超时或失败即用原文。 */
+      correct?: (text: string) => Promise<string>;
       longTtsPrebuffer?: boolean;
       stableSpeech?: boolean;
-      /** 每次提问都要先唤醒：关闭回答后的免唤醒追问，以及回答中本人开口即打断。 */
+      /** TTS 每段首尾静音裁剪参数（现场 TTS 自带 200–380ms 首尾静音）；false 关闭。 */
+      edgeTrim?: PcmEdgeTrimOptions | false;
+      /** 开播前先攒多少毫秒音频、最长等多久（0 表示不缓冲，收到即播）。 */
+      prebufferMs?: number;
+      prebufferTimeoutMs?: number;
+      answerCharts?: boolean;
+      /** 回答中需要唤醒才能语音打断；回答后的限时续问始终开放。 */
       wakeRequired?: boolean;
       /** 句子明显没说完（“帮我查询”）时，停顿多久才当作说完；默认 3000ms。 */
       incompleteMs?: number;
@@ -188,6 +206,8 @@ export class Conversation {
       playbackInputGuard?: boolean;
       playbackWakeInterrupt?: boolean;
       playbackInputTailMs?: number;
+      /** 单独为存在扩声延迟的屏幕配置唤醒应答尾音隔离。 */
+      wakeAckTailMs?: number;
       wakeAckRecording?: WakeAckRecording;
       wakeAckDelayMs?: number;
     },
@@ -241,6 +261,7 @@ export class Conversation {
     this.decisionAbort?.abort();
     this.decisionEpoch++;
     this.emit({ type: 'input-gate', active: true, ...(wakeAllowed ? { wakeAllowed: true } : {}) });
+    this.emit(this.getStatus());
     this.emit({
       type: 'heard',
       id: this.inputGate.id,
@@ -268,7 +289,8 @@ export class Conversation {
       this.userSpeaking = false;
       this.speechAt = 0;
       // 丢掉播报前识别流及其晚到结果，新的提问从空缓冲开始。
-      this.emit({ type: 'input-gate', active: false });
+      this.emit({ type: 'input-gate', active: !!this.silentGate });
+      this.emit(this.getStatus());
       this.emit({
         type: 'heard',
         id: gate.id,
@@ -372,7 +394,8 @@ export class Conversation {
         const controller = new AbortController();
         this.acking = controller;
         this.ackEcho = text;
-        const inputToken = this.blockInput(`唤醒应答：${text}`, false, 0);
+        this.ackEchoVariantsUntil = performance.now() + pcm.length / 48 + 4000;
+        const inputToken = this.blockInput(`唤醒应答：${text}`, false, this.opts.wakeAckTailMs ?? 0);
         this.emit({ type: 'ack', text });
         this.emit({
           type: 'metrics',
@@ -380,13 +403,16 @@ export class Conversation {
           ms: Math.round(performance.now() - requestedAt),
         });
         try {
-          await audio.write(pcm, controller.signal);
+          // 唤醒应答的 WAV 自带 220ms 前导静音，削掉后“我在”更快出声。
+          const voice = this.opts.edgeTrim === false ? pcm : trimPcmEdges(pcm, this.opts.edgeTrim);
+          await audio.write(voice, controller.signal);
           await audio.drain();
         } catch {
           // 新的唤醒 / 打断停止了应答
         } finally {
           if (this.acking === controller) this.acking = undefined;
           await this.releaseInput(inputToken);
+          if (live()) this.ackEchoVariantsUntil = performance.now() + 4000;
         }
       } finally {
         if (live()) {
@@ -411,10 +437,31 @@ export class Conversation {
     // 状态变化（唤醒、开始回答、回答结束）时旁听作废：这句话已经有了去处。
     if (this.probe && state !== this.probe.state) this.closeProbe();
     this.state = state;
-    this.emit({ type: 'state', state, followupUntil: this.followupUntil });
+    this.emit(this.getStatus());
+  }
+  /** 正常广播与重连使用同一份服务端状态，不让界面根据 IDLE 猜测。 */
+  getStatus(): Extract<ServerEvent, { type: 'state' }> {
+    const serverNow = Date.now();
+    const interaction = this.silentGate ? 'paused'
+      : this.inputGate && ['IDLE', 'LISTENING'].includes(this.state) ? 'playback'
+      : this.state === 'IDLE' ? (this.followupUntil > serverNow ? 'followup' : 'wake-required')
+      : ({ LISTENING: 'listening', CANDIDATE: 'confirming', THINKING: 'thinking',
+           SPEAKING: 'speaking', INTERRUPT: 'interrupted' } as const)[this.state];
+    return { type: 'state', state: this.state, followupUntil: this.followupUntil, interaction, serverNow };
+  }
+  getStatusEvents(): ServerEvent[] {
+    // 先同步输入门和静默开关，再发交互状态，解除断线前遗留的暂停标记。
+    return [
+      { type: 'input-gate', active: !!(this.inputGate || this.silentGate),
+        ...(this.inputGate?.wakeAllowed ? { wakeAllowed: true } : {}) },
+      { type: 'silent-switch', active: !!this.silentGate,
+        host: this.silentGate?.host ?? '', point: this.silentGate?.point ?? '',
+        ...(this.silentGate ? { resume: 'manual-wake' as const } : {}) },
+      this.getStatus(),
+    ];
   }
   startMicrophoneTest() {
-    if (this.state !== 'IDLE' || this.inputGate || this.disposed)
+    if (this.state !== 'IDLE' || this.inputGate || this.silentGate || this.disposed)
       throw new Error('请等待回答结束并回到待命后再录音');
     this.closeProbe();
     this.closeRecognizer();
@@ -422,9 +469,22 @@ export class Conversation {
     return this.microphoneTest.start();
   }
   handle(event: ClientEvent) {
+    if (event.type === 'clear-context') {
+      // A new answer may already have started while an older popup was closing.
+      if (!this.disposed && !this.turnId) {
+        this.history.length = 0;
+        this.stoppedTurnStart = undefined;
+        this.abortSpeculation();
+      }
+      return;
+    }
     if (event.type === 'captions') {
       this.emit(event);
       return;
+    }
+    if (this.silentGate) {
+      if (event.type === 'wake' && event.source === 'button') this.releaseSilentSwitch();
+      else return;
     }
     if (this.microphoneTest.active && !['interrupt', 'reset'].includes(event.type)) return;
     if (this.microphoneTest.active) this.microphoneTest.cancel();
@@ -457,7 +517,7 @@ export class Conversation {
     }
     // Stop/cancel must never sit behind a slow network operation.
     if (event.type === 'interrupt') {
-      this.interrupt(event.reason, event.heardChars);
+      this.interrupt(event.reason, event.heardChars, true);
       return;
     }
     if (event.type === 'playback') {
@@ -554,6 +614,7 @@ export class Conversation {
       .catch((error) => this.fail(error));
   }
   ingest(pcm: Buffer) {
+    if (this.silentGate) return;
     if (this.microphoneTest.active) {
       this.microphoneTest.ingest(pcm);
       return;
@@ -660,21 +721,31 @@ export class Conversation {
   private stripAckEcho(text: string) {
     const echo = this.ackEcho.replace(/[\s\p{P}]/gu, '');
     if (!echo) return text;
-    let matched = 0;
-    // 用原文的位置裁掉回声，保留用户问题的标点。
-    for (const part of text.matchAll(/[^\s\p{P}]/gu)) {
-      if (!echo.startsWith(part[0], matched)) break;
-      matched += part[0].length;
-      if (matched === echo.length)
-        return text.slice(part.index + part[0].length).replace(/^[\s\p{P}]+/u, '');
+    const echoes = [echo];
+    // 投资建设实测回录近音，仅在实际播报后的短窗口处理，不改写用户原文。
+    if ((this.opts.wakeAckTailMs ?? 0) > 0 && echo === '我在请说' &&
+        performance.now() <= this.ackEchoVariantsUntil)
+      echoes.push('我再请说', '我在挺说');
+    let remaining = text;
+    while (remaining) {
+      let cut = 0;
+      for (const candidate of echoes) {
+        let matched = 0;
+        for (const part of remaining.matchAll(/[^\s\p{P}]/gu)) {
+          if (!candidate.startsWith(part[0], matched)) break;
+          matched += part[0].length;
+          if (matched === candidate.length) { cut = Math.max(cut, part.index + part[0].length); break; }
+        }
+      }
+      if (!cut) break;
+      remaining = remaining.slice(cut).replace(/^[\s\p{P}]+/u, '');
     }
-    // 分段转写有时只返回“我在”或“请说”。
-    const compact = text.replace(/[\s\p{P}]/gu, '');
-    return compact.length >= 2 && (echo.startsWith(compact) || echo.endsWith(compact)) ? '' : text;
+    const compact = remaining.replace(/[\s\p{P}]/gu, '');
+    return compact.length >= 2 && echoes.some(candidate => candidate.startsWith(compact) || candidate.endsWith(compact)) ? '' : remaining;
   }
-  private interrupt(reason: string, heard?: number) {
-    // 手动结束提问后等待识别结果时，再点停止不再丢弃这一轮问题。
-    if (reason === 'stop' && this.finishingQuestion) return;
+  private interrupt(reason: string, heard?: number, manual = false) {
+    // 思考时的手动打断取消当前问题，并重新聆听。
+    const stopThinking = manual && reason === 'stop' && this.state === 'THINKING';
     if (heard !== undefined) this.heardChars = Math.min(heard, this.answer.length);
     const turnId = this.turnId,
       heardChars = this.heardChars,
@@ -682,19 +753,44 @@ export class Conversation {
     this.cancel();
     this.retainHeard();
     // 点按唤醒打断：这一轮整轮移出上下文，不再回答之前的问题。
-    if (reason === 'wake' && turnId) this.history.splice(turnStart);
+    if ((reason === 'wake' || stopThinking) && turnId) this.history.splice(turnStart);
     this.stoppedTurnStart = undefined;
     this.followupUntil = 0;
     this.emit({ type: 'interrupted', turnId, heardChars });
     this.setState('INTERRUPT');
-    if (reason === 'stop' || reason === 'pause') {
+    if ((reason === 'stop' && !stopThinking) || reason === 'pause') {
       this.setState('IDLE');
       return;
     }
     this.setState('LISTENING');
     // 点按打断时缓冲里多是播报回声，只回放很短的一段。
-    void this.listen('query', reason === 'wake' ? 300 : 700).catch((e) => this.fail(e));
+    void this.listen('query', stopThinking ? 0 : reason === 'wake' ? 300 : 700).catch((e) => this.fail(e));
     if (reason === 'wake') this.acknowledge(this.acks(true), true);
+  }
+  /** 视频/文档切屏后持续静默，仅平板/按钮手动唤醒可恢复。 */
+  silentSwitch(host: string, point: string) {
+    if (this.disposed || this.microphoneTest.active) return false;
+    const turnId = this.turnId, heardChars = this.heardChars;
+    this.closeProbe();
+    this.cancel();
+    this.retainHeard();
+    this.stoppedTurnStart = undefined;
+    this.followupUntil = 0;
+    this.silentGate = { host: String(host || ''), point: String(point || '') };
+    this.ring.clear();
+    this.emit({ type: 'interrupted', turnId, heardChars });
+    this.setState('IDLE');
+    this.emit({ type: 'input-gate', active: true });
+    this.emit({ type: 'silent-switch', active: true, ...this.silentGate, resume: 'manual-wake' });
+    return true;
+  }
+  private releaseSilentSwitch() {
+    const gate = this.silentGate;
+    if (!gate) return;
+    this.silentGate = undefined;
+    this.ring.clear();
+    this.emit({ type: 'silent-switch', active: false, ...gate });
+    this.emit({ type: 'input-gate', active: !!this.inputGate });
   }
   private async wake(source: 'button' | 'kws') {
     if (source === 'kws' && (this.inputGate || this.state === 'CANDIDATE')) return;
@@ -1567,7 +1663,8 @@ export class Conversation {
   private prompt(): Message {
     return {
       role: 'system',
-      content: `你是超宝，一个友善、简洁的中文语音助手。回答会被直接朗读：第一句尽量简短（15字以内），整体优先在80字以内，口语化，不用Markdown、列表、表情符号。不能假装执行未提供的工具，也不能编造实时信息。当前北京时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}。`,
+      content: `你是超宝，一个友善、简洁的中文语音助手。回答会被直接朗读：第一句尽量简短（15字以内），整体优先在80字以内，口语化，不用Markdown、列表、表情符号。不能假装执行未提供的工具，也不能编造实时信息。当前北京时间：${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}。` +
+        (this.opts.answerCharts ? '\n' + CHART_PROMPT : ''),
     };
   }
   private abortSpeculation() {
@@ -1888,6 +1985,20 @@ export class Conversation {
     this.setState(this.state);
   }
   private submitVoiceQuestion(text: string) {
+    const correct = this.opts.correct;
+    if (!correct) return this.deliverQuestion(text);
+    const generation = this.generation;
+    void correct(text).then(
+      (fixed) => {
+        if (generation !== this.generation || this.disposed) return;
+        this.deliverQuestion(fixed && fixed !== text ? fixed : text);
+      },
+      () => {
+        if (generation === this.generation && !this.disposed) this.deliverQuestion(text);
+      },
+    );
+  }
+  private deliverQuestion(text: string) {
     this.emit({
       type: 'heard',
       id: this.hearingId,
@@ -1964,7 +2075,11 @@ export class Conversation {
         await slots.acquire();
         try {
           if (signal.aborted) return audio.end();
-          for await (const pcm of this.p.tts.synth(text, signal)) {
+          const source = this.p.tts.synth(text, signal);
+          // 每段的首尾静音削短后再送播放：句界不再出现 400–700ms 的数字空洞。
+          const trimmed =
+            this.opts.edgeTrim === false ? source : trimPcmStream(source, this.opts.edgeTrim);
+          for await (const pcm of trimmed) {
             signal.throwIfAborted();
             if (pcm.length) audio.push(pcm);
           }
@@ -1982,9 +2097,26 @@ export class Conversation {
       sourceOffset = 0,
       speechCharacters = 0,
       firstSegment = true;
+    // 连续几句并成一次 TTS 请求再播：同一请求内韵律连续，句间不再各自“重新起调”。
+    // 首句仍立刻单独合成，首音不变慢；合并到字数上限就先发当前批次。
+    const batchLimit = Math.max(1, this.opts.ttsBatchSentences ?? 1),
+      batchChars = Math.max(10, this.opts.ttsBatchMaxChars ?? 40);
+    let pending: { text: string; source: string; offset: number; chars: number }[] = [],
+      pendingChars = 0,
+      queued = 0;
+    const flushPending = () => {
+      if (!pending.length) return;
+      const text = pending.map((item) => item.text).join('');
+      const source = pending.map((item) => item.source).join('');
+      const { offset } = pending[0];
+      pending = [];
+      pendingChars = 0;
+      queued++;
+      synthesize(text, source, offset);
+    };
     const queueSpeech = (final = false) => {
       for (;;) {
-        const part = nextSpeechSegment(buffer, firstSegment, final);
+        const part = nextSpeechSegment(buffer, firstSegment, final, this.opts.preferTtsSentence);
         if (!part) break;
         const source = buffer.slice(0, part.sourceLength);
         buffer = buffer.slice(part.sourceLength);
@@ -1994,9 +2126,16 @@ export class Conversation {
         // 只有引用和标点的段落没有可朗读正文。
         if (source !== part.text && !/[\p{L}\p{N}\p{S}]/u.test(part.text)) continue;
         speechCharacters += part.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-        synthesize(part.text, source, offset);
+        const chars = part.text.length;
+        // 再加这段就超字数上限：先把当前批次发出去。
+        if (pending.length && pendingChars + chars > batchChars) flushPending();
+        pending.push({ text: part.text, source, offset, chars });
+        pendingChars += chars;
+        if (pending.length >= batchLimit || pendingChars >= batchChars) flushPending();
         firstSegment = false;
       }
+      // 还没开播（首段）就立刻发，别为凑批延迟首音；其余余量留到下一段或 final。
+      if (pending.length && (final || queued === 0)) flushPending();
     };
     if (this.opts.thinkingAck) this.acknowledge([this.opts.thinkingAck]);
     const ack = this.ackDone;
@@ -2016,9 +2155,13 @@ export class Conversation {
           }
         };
         let bytes = 0;
-        for await (const frame of prebufferSpeech(frames(), signal, () =>
-          this.opts.stableSpeech === true ||
-          (this.opts.longTtsPrebuffer === true && speechCharacters >= 30),
+        for await (const frame of prebufferSpeech(
+          frames(),
+          signal,
+          () =>
+            this.opts.stableSpeech === true ||
+            (this.opts.longTtsPrebuffer === true && speechCharacters >= 30),
+          { audioMs: this.opts.prebufferMs, timeoutMs: this.opts.prebufferTimeoutMs },
         )) {
           if (generation !== this.generation) return;
           const { job, pcm, first } = frame;
@@ -2086,23 +2229,44 @@ export class Conversation {
       controller.abort();
       host?.queue.end();
     });
+    const chartStream = this.opts.answerCharts ? new AnswerChartStream() : undefined;
+    let chartSent = false, chartIssuesSent = 0;
+    const publishChart = () => {
+      if (!chartStream || generation !== this.generation || signal.aborted) return;
+      if (chartStream.chart && !chartSent) {
+        chartSent = true;
+        this.emit({ type: 'chart', turnId, chart: chartStream.chart });
+      }
+      for (const issue of chartStream.issues.slice(chartIssuesSent)) {
+        this.emit({ type: 'chart-error', turnId, ...issue });
+        // 只记录校验原因，不输出原始业务数据。
+        console.warn('[answer-chart]', { turnId, ...issue });
+      }
+      chartIssuesSent = chartStream.issues.length;
+    };
+    const appendText = (delta: string) => {
+      if (!delta) return;
+      if (firstAudio && !this.answer)
+        this.emit({ type: 'metrics', name: 'firstToken', ms: Math.round(performance.now() - start) });
+      this.answer += delta;
+      buffer += delta;
+      this.emit({ type: 'delta', text: delta, turnId });
+      queueSpeech();
+    };
     try {
       for await (const delta of host?.queue ??
         speculative?.queue ??
-        this.p.llm.chat([this.prompt(), ...this.history], signal)) {
+        this.p.llm.chat([this.prompt(), ...this.history], signal, (progress) => {
+          if (generation === this.generation && !signal.aborted)
+            this.emit({ ...progress, type: 'tool', turnId });
+        })) {
         signal.throwIfAborted();
         if (generation !== this.generation) return;
-        if (firstAudio && !this.answer)
-          this.emit({
-            type: 'metrics',
-            name: 'firstToken',
-            ms: Math.round(performance.now() - start),
-          });
-        this.answer += delta;
-        buffer += delta;
-        this.emit({ type: 'delta', text: delta, turnId });
-        queueSpeech();
+        appendText(chartStream ? chartStream.write(delta) : delta);
+        publishChart();
       }
+      if (chartStream) appendText(chartStream.finish());
+      publishChart();
       queueSpeech(true);
       jobs.end();
       await safeSpeaking;
@@ -2115,14 +2279,10 @@ export class Conversation {
       this.fallbackEcho = { text: answer, until: performance.now() + 1500 };
       this.answer = '';
       this.turnId = undefined;
-      this.emit({ type: 'done', turnId, text: answer });
+      this.emit({ type: 'done', turnId, text: answer, ...(chartStream?.chart ? { chart: chartStream.chart } : {}) });
       this.ackEcho = '';
-      if (this.opts.wakeRequired) {
-        // 每次提问都要先唤醒：回答结束直接待命，不开追问窗口。
-        this.followupUntil = 0;
-        this.setState('IDLE');
-        return;
-      }
+      // 首次 / 超时后仍需唤醒；完整播报结束后始终开放续问窗口。
+      // wakeRequired 继续控制回答中的自动语音打断，不影响这里的续问。
       this.followupUntil = Date.now() + this.opts.followupMs;
       this.setState('IDLE');
       this.timeout = setTimeout(() => {

@@ -1,4 +1,4 @@
-import type { Message } from '../../shared/protocol.js';
+import type { Message, ToolProgress } from '../../shared/protocol.js';
 export type Transcript = { text: string; final: boolean; utteranceId?: string };
 export interface ASRStream {
   /** 文件识别接口：在端侧 VAD 停顿时 finish 一段，流本身仍可继续收音。 */
@@ -26,7 +26,7 @@ export interface ASRProvider {
   close?(): void;
 }
 export interface LLMProvider {
-  chat(messages: Message[], signal: AbortSignal): AsyncIterable<string>;
+  chat(messages: Message[], signal: AbortSignal, onTool?: (event: ToolProgress) => void): AsyncIterable<string>;
 }
 export interface TTSProvider {
   synth(text: string, signal: AbortSignal): AsyncIterable<Buffer>;

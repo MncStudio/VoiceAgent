@@ -1,83 +1,27 @@
+import { mountChatDialogue } from '/desktop/chat-dialogue.js';
+
 const desktop = window.petDesktop;
-let voice = false,
-  dragging = false,
-  ignore,
-  start,
-  moved = false;
+let voice = false, dragging = false, ignore, start, moved = false;
 const settings = await desktop.getSettings();
 const stage = document.querySelector('.stage');
-const dialogue = document.createElement('section');
-dialogue.className = 'pet-dialogue';
-dialogue.innerHTML = `
-  <div class="pet-dialogue-sweep" aria-hidden="true"></div>
-  <span class="pet-dialogue-speaker" aria-hidden="true"></span>
-  <div class="pet-dialogue-copy">
-    <p id="pet-dialogue-text" role="status" aria-live="polite"></p>
-  </div>`;
-const speakerLabel = dialogue.querySelector('.pet-dialogue-speaker');
-const dialogueCopy = dialogue.querySelector('.pet-dialogue-copy');
-const speechCaption = document.getElementById('speechCaption');
-const speechBubble = speechCaption.parentElement;
-dialogueCopy.append(speechCaption);
-speechBubble.remove();
-document.body.append(dialogue);
-// 每段播报字幕从第一行开始，避免继承上一段的可视位置。
-const captionObserver = new MutationObserver(() => { dialogueCopy.scrollTop = 0; });
-captionObserver.observe(speechCaption, { childList: true });
-addEventListener('pagehide', () => captionObserver.disconnect(), { once: true });
-const dialogueText = document.getElementById('pet-dialogue-text');
-let listening = false;
-let spokenAnswer = false;
-let interactionId;
-let captionsEnabled = localStorage.getItem('chaobao.captions') !== '0';
-function showDialogue(text, speaker = '', followEnd = false) {
-  const message = text.trim();
-  speakerLabel.dataset.speaker = message ? speaker : '';
-  dialogueText.textContent = message;
-  dialogueCopy.scrollTop = followEnd ? dialogueCopy.scrollHeight : 0;
-}
-addEventListener('avatar-dialogue', ({ detail: event }) => {
-  switch (event.type) {
-    case 'captions':
-      captionsEnabled = event.enabled;
-      if (!captionsEnabled) showDialogue('');
-      break;
-    case 'state':
-      if (listening && event.state === 'IDLE') showDialogue('');
-      listening = event.state === 'LISTENING';
-      break;
-    case 'voice-point':
-      if (event.status === 'sent' || event.status === 'failed') {
-        if (interactionId !== event.id) break;
-      } else {
-        interactionId = event.id;
-      }
-      desktop.recordInteraction(event);
-      break;
-    case 'transcript':
-      if (event.final && event.text.trim()) {
-        interactionId = undefined;
-        desktop.recordInteraction({ text: event.text });
-      }
-      if (captionsEnabled)
-        showDialogue(event.text, event.final ? '你说' : '你说 · 识别中', true);
-      spokenAnswer = false;
-      break;
-    case 'utterance':
-      spokenAnswer = true;
-      showDialogue('');
-      break;
-    case 'done':
-      if (!spokenAnswer && captionsEnabled) showDialogue(event.text, '小能回答');
-      break;
-    case 'interrupted':
-      showDialogue('');
-      break;
-    case 'error':
-      showDialogue(event.message, '提示');
-      break;
-  }
+const conversation = mountChatDialogue(document.getElementById('speechCaption'), () => {
+  dispatchEvent(new Event('avatar-clear-context'));
 });
+const { dialogue } = conversation;
+let interactionId;
+addEventListener('avatar-dialogue', ({ detail: event }) => {
+  if (event.type === 'voice-point') {
+    if (event.status === 'sent' || event.status === 'failed') {
+      if (interactionId !== event.id) return;
+    } else interactionId = event.id;
+    desktop.recordInteraction(event);
+  } else if (event.type === 'transcript' && event.final && event.text.trim()) {
+    interactionId = undefined;
+    desktop.recordInteraction({ text: event.text });
+  }
+  conversation.handle(event);
+});
+addEventListener('pagehide', () => conversation.destroy(), { once: true });
 const controls = document.createElement('div');
 controls.className = 'pet-controls';
 controls.innerHTML = `
@@ -101,7 +45,10 @@ addEventListener('avatar-voice-pending', (event) => {
 });
 addEventListener('avatar-voice', (event) => {
   voice = event.detail;
-  if (!voice) showDialogue('');
+  conversation.setVoice(voice);
+  if (!voice) {
+    conversation.reset();
+  }
   mic.setAttribute('aria-pressed', String(voice));
   const text = voice ? '关闭麦克风' : '开启麦克风';
   mic.setAttribute('aria-label', text);
@@ -156,11 +103,42 @@ stage.addEventListener('pointerup', end);
 stage.addEventListener('pointercancel', end);
 stage.addEventListener('lostpointercapture', end);
 document.documentElement.style.setProperty('--pet-scale', settings.scale);
+document.documentElement.style.setProperty('--pet-dialogue-width', settings.dialogueWidth);
+let avatarPlacement = settings.placement;
+function placeAvatar(value = avatarPlacement) {
+  if (!value) return;
+  avatarPlacement = value;
+  if (Number.isFinite(value.dialogueWidth))
+    document.documentElement.style.setProperty('--pet-dialogue-width', value.dialogueWidth);
+  const scale = settings.scale;
+  const width = Math.min(value.width, innerWidth) / scale;
+  const height = Math.min(value.height, innerHeight) / scale;
+  const x = Math.max(0, Math.min(value.x / scale, innerWidth / scale - width));
+  const y = Math.max(0, Math.min(value.y / scale, innerHeight / scale - height));
+  Object.assign(stage.style, {
+    left: `${x}px`, top: `${y}px`, right: 'auto', bottom: 'auto',
+    width: `${width}px`, height: `${height}px`,
+  });
+  Object.assign(controls.style, {
+    left: `${Math.max(4, x + width - controls.offsetWidth - 12)}px`,
+    top: `${y + 6}px`, right: 'auto', bottom: 'auto',
+  });
+  dispatchEvent(new Event('avatar-placement'));
+}
+const stopPlacement = desktop.onPlacement(placeAvatar);
+addEventListener('pagehide', stopPlacement, { once: true });
+function fitViewport() {
+  document.documentElement.style.setProperty('--pet-width', `${innerWidth / settings.scale}px`);
+  document.documentElement.style.setProperty('--pet-height', `${innerHeight / settings.scale}px`);
+  placeAvatar();
+}
+fitViewport();
+addEventListener('resize', fitViewport);
 if (settings.linux) {
   // X11 cannot forward hover events through an ignored window. Shape it around
   // the visible controls, robot and dialogue so those regions remain clickable.
   const regions = [
-    ...stage.querySelectorAll('.robot, .baseWrap, .audio-status-details'),
+    ...stage.querySelectorAll('.robot, .baseWrap, .audio-status-details, .conversation-status'),
     controls,
     dialogue,
   ];
@@ -179,7 +157,11 @@ if (settings.linux) {
   const observer = new ResizeObserver(updateShape);
   for (const region of regions) observer.observe(region);
   addEventListener('resize', updateShape);
-  addEventListener('pagehide', () => observer.disconnect(), { once: true });
+  addEventListener('avatar-placement', updateShape);
+  addEventListener('pagehide', () => {
+    observer.disconnect();
+    removeEventListener('avatar-placement', updateShape);
+  }, { once: true });
   updateShape();
 }
 if (settings.autoListen && settings.microphoneGranted) command('enable');

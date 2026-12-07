@@ -313,7 +313,7 @@ function App() {
   };
   // 追问只对语音有意义；纯文字时不显示倒计时。
   const countdown = voice ? Math.max(0, Math.ceil((followup - now) / 1000)) : 0;
-  const followupMs = config?.followupMs ?? 8000;
+  const followupMs = config?.followupMs ?? 10000;
   const followupLeft = countdown && state === 'IDLE' ? Math.max(0, followup - now) / followupMs : 0;
   const answering = state === 'THINKING' || state === 'SPEAKING';
   const lastAssistant = [...entries].reverse().find((e) => e.role === 'assistant');
@@ -665,7 +665,7 @@ function App() {
             <p className="settings-hint">
               VRM 仅在浏览器内读取。
               {config?.wakeRequired
-                ? '每次提问都需先说唤醒词；回答中可用唤醒词或“别说了 / 暂停”打断。'
+                ? `回答结束后 ${Math.round(followupMs / 1000)} 秒内可直接续问，超时需重新唤醒；回答中可用唤醒词或“别说了 / 暂停”打断。`
                 : '追问无需唤醒词，锁定声纹后明显不是本人的话会被忽略；免唤醒打断需要声纹匹配。'}
               口型目前按音频能量驱动，字级时间戳为估算。
             </p>

@@ -209,18 +209,34 @@ export function isEcho(heard: string, reference: string) {
 /**
  * 从 LLM 增量文本里切出下一段送 TTS。首段遇到逗号且满 6 字就先切，尽早出声；
  * 之后按句末标点切；超长时在 60 字内最后一个逗号处切。
+ * preferSentence 保留首句逗号上下文，并将单段限制为 60 字。
  */
-export function nextSegment(buffer: string, first: boolean) {
+export function nextSegment(buffer: string, first: boolean, preferSentence = false) {
   const sentence = /^([\s\S]*?[。！？；!?;\n])/u.exec(buffer)?.[1];
-  const clause = first ? /^([\s\S]{6,}?[，,、：:])/u.exec(buffer)?.[1] : undefined;
+  const clause = first && !preferSentence
+    ? /^([\s\S]{6,}?(?:[，,、]|(?<!\p{N})[：:]))/u.exec(buffer)?.[1]
+    : undefined;
   if (sentence && clause) return clause.length < sentence.length ? clause : sentence;
-  if (sentence || clause) return sentence ?? clause;
+  if (sentence && (!preferSentence || sentence.length <= 60)) return sentence;
+  if (clause) return clause;
   if (buffer.length < 60) return undefined;
   const comma = Math.max(...['，', ',', '、'].map((c) => buffer.lastIndexOf(c, 59)));
   return buffer.slice(0, comma >= 10 ? comma + 1 : 60);
 }
+function stripSpeechFormatting(text: string) {
+  return text
+    // 数字之间改用短停顿，避免 12:30 被合并念成 1230。
+    .replace(/(?<=\p{N})[：:](?=\p{N})/gu, '，')
+    .replace(/[\s()（）:：「」『』“”"【】［］\[\]《》〈〉]/gu, '');
+}
+
 /** 按可朗读文本切段，同时保留原始文本坐标供播报进度和打断使用。 */
-export function nextSpeechSegment(buffer: string, first: boolean, final = false) {
+export function nextSpeechSegment(
+  buffer: string,
+  first: boolean,
+  final = false,
+  preferSentence = false,
+) {
   let text = '';
   let read = 0;
   const citations: { offset: number; length: number }[] = [];
@@ -236,15 +252,15 @@ export function nextSpeechSegment(buffer: string, first: boolean, final = false)
     final ? /<cite(?=[\s>]|$)/iu : /<cite(?=[\s>]|$)|<(?:c(?:i(?:t)?)?)?$/iu,
   );
   text += pending < 0 ? tail : tail.slice(0, pending);
-  const segment = nextSegment(text, first);
+  const segment = nextSegment(text, first, preferSentence);
   if (segment) {
     const skipped = citations.reduce(
       (length, citation) => length + (citation.offset <= segment.length ? citation.length : 0),
       0,
     );
-    return { text: segment, sourceLength: segment.length + skipped };
+    return { text: stripSpeechFormatting(segment), sourceLength: segment.length + skipped };
   }
-  if (final && buffer) return { text, sourceLength: buffer.length };
+  if (final && buffer) return { text: stripSpeechFormatting(text), sourceLength: buffer.length };
 }
 export function isBackchannel(text: string) {
   return /^[嗯啊哦噢好对是的呀恩唔哈\s，。！？]*$/u.test(text);

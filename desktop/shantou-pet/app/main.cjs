@@ -12,9 +12,11 @@ const {
   clipboard,
 } = require('electron');
 const path = require('node:path');
-const { readSettings, editSettings, writeSettings, clampPosition } = require('./config.cjs');
+const { readSettings, editSettings, writeSettings } = require('./config.cjs');
+const { petPlacement, dragAvatar } = require('./pet-placement.cjs');
 const { startLocalServer } = require('./local-server.cjs');
 const { linuxLoginEnabled, setLinuxLogin } = require('./linux-login.cjs');
+const { AudioService } = require('./audio-service.cjs');
 const linux = process.platform === 'linux';
 const windows = process.platform === 'win32';
 
@@ -26,13 +28,28 @@ let pet, preferences, tray, bridge, settings, settingsFile, saveTimer, drag, per
 let lastInteraction;
 let playbackDiagnostic;
 let diagnosticId = 0;
+let audioService;
+let placement;
 let quitting = false,
   voice = false,
   microphoneAllowed = false;
-const size = () => ({
-  width: Math.round(760 * settings.scale),
-  height: Math.round(270 * settings.scale),
-});
+function placementDisplay(point = settings.avatarPosition) {
+  if (point) return screen.getDisplayNearestPoint({ x: Math.round(point.x + 119 * settings.scale), y: Math.round(point.y + 135 * settings.scale) });
+  if (settings.position) return screen.getDisplayMatching({ ...settings.position, width: Math.round(1060 * settings.scale), height: Math.round(720 * settings.scale) });
+  return screen.getPrimaryDisplay();
+}
+function placePet(point = settings.avatarPosition, display = placementDisplay(point)) {
+  placement = petPlacement(point, settings.scale, display.workArea, settings.position, settings.dialogueWidth);
+  settings.avatarPosition = placement.position;
+  settings.position = { x: placement.bounds.x, y: placement.bounds.y };
+  if (pet && !pet.isDestroyed()) {
+    const current = pet.getBounds();
+    if (Object.keys(placement.bounds).some(key => placement.bounds[key] !== current[key]))
+      pet.setBounds(placement.bounds);
+    pet.webContents.send('pet:placement', { ...placement.avatar, dialogueWidth: settings.dialogueWidth });
+  }
+  return placement;
+}
 const persist = () => writeSettings(settingsFile, settings);
 function isLocal(event, target) {
   try {
@@ -48,33 +65,30 @@ function trusted(event) {
   return isLocal(event, pet) || isLocal(event, preferences);
 }
 function publicSettings() {
-  const { serverUrl, alwaysOnTop, launchAtLogin, autoListen, scale } = settings;
+  const { serverUrl, alwaysOnTop, launchAtLogin, autoListen, scale, dialogueWidth } = settings;
   return {
     serverUrl,
-    alwaysOnTop: linux || alwaysOnTop,
+    alwaysOnTop,
     launchAtLogin: linux && app.isPackaged ? linuxLoginEnabled() : launchAtLogin,
     canSetLaunchAtLogin: app.isPackaged && (linux || (windows && !process.env.PORTABLE_EXECUTABLE_FILE)),
     linux,
     autoListen,
     scale,
+    dialogueWidth,
     microphoneGranted: microphoneAllowed,
+    placement: placement?.avatar,
   };
-}
-function position() {
-  const rect = settings.position
-    ? { ...settings.position, ...size() }
-    : screen.getPrimaryDisplay().workArea;
-  return clampPosition(settings.position, size(), screen.getDisplayMatching(rect).workArea);
 }
 function showPet() {
   if (!pet || pet.isDestroyed()) return;
-  const at = position();
-  pet.setPosition(at.x, at.y);
+  placePet();
   if (linux) pet.showInactive();
   else pet.show();
 }
 function applyPetStacking() {
-  if (!linux) pet.setAlwaysOnTop(settings.alwaysOnTop, windows ? 'screen-saver' : 'floating');
+  // 麒麟 X11 的不可聚焦窗口可能始终浮在其他窗口上；关闭置顶时恢复聚焦。
+  if (linux) pet.setFocusable(!settings.alwaysOnTop);
+  pet.setAlwaysOnTop(settings.alwaysOnTop, windows ? 'screen-saver' : 'floating');
 }
 function voiceCommand(command) {
   pet?.webContents.send('pet:voice-command', command);
@@ -157,8 +171,7 @@ function menu() {
     {
       label: '始终置顶',
       type: 'checkbox',
-      checked: linux || settings.alwaysOnTop,
-      enabled: !linux,
+      checked: settings.alwaysOnTop,
       click: (item) => {
         settings.alwaysOnTop = item.checked;
         applyPetStacking();
@@ -168,6 +181,7 @@ function menu() {
     },
     { label: '服务设置…', click: openPreferences },
     { label: '查看最近一次交互', click: showLastInteraction },
+    ...(windows || linux ? [{ label: '查看收音与音量服务', click: showAudioService }] : []),
     ...(linux ? [{
       label: playbackDiagnostic ? '结束播放诊断并查看' : '开始播放诊断（25 秒）',
       enabled: voice || !!playbackDiagnostic,
@@ -192,6 +206,21 @@ function updateTray() {
     ? '陕投数字人 · 正在采集播放诊断'
     : voice ? '陕投数字人 · 麦克风已开启' : '陕投数字人 · 麦克风未开启');
   tray.setContextMenu(menu());
+}
+function showAudioService() {
+  const state = audioService?.status ?? { mode: 'unsupported' };
+  const labels = { starting: '正在启动', running: '内置服务正在运行', existing: '正在复用已有音频服务',
+    retrying: '服务异常，正在自动重试', conflict: '端口冲突或旧服务不兼容', stopped: '已停止', unsupported: '当前系统不启用音频控制服务' };
+  void dialog.showMessageBox({ type: ['conflict', 'retrying'].includes(state.mode) ? 'warning' : 'info',
+    title: '收音与音量服务', message: labels[state.mode],
+    detail: [
+      '数字人启动时自动在后台运行，无需另开安装脚本。',
+      'TCP / UDP 端口：8765',
+      state.info ? '版本：' + state.info.version : '',
+      state.info ? '展位 IP：' + (state.info.stationIPs.join('、') || '当前 IP 未匹配已分配展位') : '',
+      state.info ? '音频点位：' + (state.info.points.join('、') || '未分配；HTTP 接口可用') : '',
+      state.error || '',
+    ].filter(Boolean).join('\n\n'), buttons: ['关闭'] });
 }
 function secureWindow(win) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -246,12 +275,18 @@ if (single)
       app.setAppUserModelId('cn.mnc.shantou.pet');
       settingsFile = path.join(app.getPath('userData'), 'settings.json');
       settings = readSettings(settingsFile);
+      if (windows || linux) {
+        audioService = new AudioService({
+          audioDir: app.isPackaged ? path.join(process.resourcesPath, 'audio') : path.join(__dirname, '../audio'),
+          ...(windows && !app.isPackaged ? { python: path.join(__dirname, 'assets/audio-python/python.exe') } : {}),
+        });
+        audioService.start();
+      }
       microphoneAllowed = settings.microphoneGranted;
       bridge = await startLocalServer(() => settings);
-      const at = position();
+      const initial = placePet();
       pet = new BrowserWindow({
-        ...size(),
-        ...at,
+        ...initial.bounds,
         frame: false,
         transparent: true,
         backgroundColor: '#00000000',
@@ -260,9 +295,9 @@ if (single)
         skipTaskbar: true,
         maximizable: false,
         fullscreenable: false,
-        alwaysOnTop: linux || settings.alwaysOnTop,
-        // X11 keeps a non-focusable window above managed windows on each workspace.
-        focusable: !linux,
+        alwaysOnTop: settings.alwaysOnTop,
+        // 仅置顶时沿用麒麟的不可聚焦窗口，关闭置顶后交还窗口管理器。
+        focusable: !linux || !settings.alwaysOnTop,
         show: false,
         title: '陕投数字人',
         webPreferences: webPreferences(),
@@ -270,12 +305,13 @@ if (single)
       secureWindow(pet);
       applyPetStacking();
       pet.on('show', () => {
-        if (linux || (windows && settings.alwaysOnTop)) pet.moveTop();
+        if ((linux || windows) && settings.alwaysOnTop) pet.moveTop();
       });
       if (!linux) pet.setIgnoreMouseEvents(true, { forward: true });
       pet.once('ready-to-show', () => pet.showInactive());
       pet.on('move', () => {
         clearTimeout(saveTimer);
+        if (drag) return;
         saveTimer = setTimeout(() => {
           if (!pet.isDestroyed()) {
             const [x, y] = pet.getPosition();
@@ -291,6 +327,7 @@ if (single)
         }
       });
       screen.on('display-removed', () => showPet());
+      screen.on('display-metrics-changed', () => { if (!drag) showPet(); });
       const ses = session.fromPartition('persist:shantou-pet');
       ses.setPermissionCheckHandler(
         (contents, permission, _origin, details) =>
@@ -357,7 +394,6 @@ if (single)
           settings = { ...settings, ...next };
           persist();
           applyPetStacking();
-          pet.setSize(size().width, size().height);
           showPet();
           if (
             previous.serverUrl !== settings.serverUrl ||
@@ -434,23 +470,24 @@ if (single)
       });
       ipcMain.on('pet:begin-drag', (event) => {
         if (!isLocal(event, pet)) return;
-        drag = { pointer: screen.getCursorScreenPoint(), bounds: pet.getBounds() };
+        drag = { pointer: screen.getCursorScreenPoint(), avatar: { ...placement.position } };
         pet.setIgnoreMouseEvents(false);
       });
       ipcMain.on('pet:move', (event) => {
         if (!isLocal(event, pet) || !drag) return;
         const pointer = screen.getCursorScreenPoint();
-        pet.setPosition(
-          drag.bounds.x + pointer.x - drag.pointer.x,
-          drag.bounds.y + pointer.y - drag.pointer.y,
-        );
+        placePet(dragAvatar(drag, pointer), screen.getDisplayNearestPoint(pointer));
       });
       ipcMain.on('pet:end-drag', (event) => {
         if (isLocal(event, pet)) {
+          if (drag) {
+            const pointer = screen.getCursorScreenPoint();
+            placePet(dragAvatar(drag, pointer), screen.getDisplayNearestPoint(pointer));
+          }
           drag = undefined;
           const [x, y] = pet.getPosition();
           settings.position = { x, y };
-          showPet();
+          persist();
         }
       });
       const image = nativeImage
@@ -472,6 +509,7 @@ if (single)
 app.on('window-all-closed', () => {});
 app.on('before-quit', () => {
   quitting = true;
+  audioService?.stop();
   clearTimeout(saveTimer);
   clearTimeout(playbackDiagnostic?.timeout);
   if (pet && !pet.isDestroyed() && settingsFile) {

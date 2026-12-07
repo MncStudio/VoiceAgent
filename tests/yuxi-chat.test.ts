@@ -33,6 +33,7 @@ describe('汕头 Yuxi OpenAPI chat', () => {
       '文字回答。',
     ]);
     const body = JSON.parse(request.mock.calls[0][1].body as string);
+    expect(body.cancel_on_disconnect).toBe(false);
     expect(body.input).toContain('清楚易读的中文段落');
     expect(body.input).not.toContain('直接朗读');
   });
@@ -59,13 +60,13 @@ describe('汕头 Yuxi OpenAPI chat', () => {
       new AbortController().signal,
     ))
       output.push(text);
-    expect(output).toEqual(['集团业务', '包括能源。']);
+    expect(output).toEqual(['集团业务包括能源。']);
     expect(request).toHaveBeenCalledOnce();
     const [target, init] = request.mock.calls[0] as unknown as [string, RequestInit];
     expect(target).toBe(url);
     expect(init.headers).toMatchObject({ Authorization: 'Bearer test-secret' });
     const body = JSON.parse(init.body as string);
-    expect(body).toMatchObject({ user: 'external-user-001', stream: true });
+    expect(body).toMatchObject({ user: 'external-user-001', stream: true, cancel_on_disconnect: true });
     expect(body.input).toContain('我是小王');
     expect(body.input).toContain('陕投集团有哪些业务');
     expect(body.input).not.toContain('本机通用身份提示');
@@ -97,18 +98,44 @@ describe('汕头 Yuxi OpenAPI chat', () => {
       'test-secret',
     );
   });
-  it('打断后不继续输出下一条增量', async () => {
+  it('文字模式打断后不继续输出下一条增量', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => stream(delta('第一句。') + delta('不应输出。') + end)),
     );
     const abort = new AbortController();
-    const result = new YuxiChatLLM(url, 'test-secret', 'test-user')
+    const result = new YuxiChatLLM(url, 'test-secret', 'test-user', 'text')
       .chat(question, abort.signal)
       [Symbol.asyncIterator]();
     expect((await result.next()).value).toBe('第一句。');
     abort.abort();
     await expect(result.next()).rejects.toThrow();
+  });
+  it('语音模式工具运行时不泄漏正文，完成后只输出最后结论', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })));
+    const emit = (value: object) => controller.enqueue(new TextEncoder().encode(
+      `event: messages\ndata: ${JSON.stringify({ payload: { chunk: { stream_event: value } } })}\n\n`,
+    ));
+    const iterator = new YuxiChatLLM(url, 'test-secret', 'test-user').chat(question, new AbortController().signal)[Symbol.asyncIterator]();
+    let output = false;
+    const pending = iterator.next().then(value => { output = true; return value; });
+    emit({ type: 'message_delta', message_id: 'before-tool', content: '我来查一下。' });
+    emit({ type: 'tool_call_delta', message_id: 'before-tool', name: 'switch_exhibit_screen' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(output).toBe(false);
+    emit({ type: 'message_delta', message_id: 'final', content: '陕投集团坚持高质量发展。' });
+    controller.enqueue(new TextEncoder().encode(end));
+    controller.close();
+    expect((await pending).value).toBe('陕投集团坚持高质量发展。');
+    expect((await iterator.next()).done).toBe(true);
+  });
+  it('语音模式工具执行失败，不播工具前的说明或半句结论', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => stream(delta('我先调用工具。') +
+      'event: error\ndata: {"error":"upstream failed"}\n\n')));
+    const iterator = new YuxiChatLLM(url, 'test-secret', 'test-user').chat(question, new AbortController().signal)[Symbol.asyncIterator]();
+    await expect(iterator.next()).rejects.toThrow('回答失败');
   });
   it('上游失败或没有正文不能作为成功回答', async () => {
     vi.stubGlobal(

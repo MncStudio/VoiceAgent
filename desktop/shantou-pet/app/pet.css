@@ -10,8 +10,8 @@ html {
 body {
   background: transparent !important;
   min-height: 0 !important;
-  width: 760px;
-  height: 270px;
+  width: var(--pet-width, 1060px);
+  height: var(--pet-height, 720px);
   margin: 0;
   display: flex;
   flex-direction: column;
@@ -48,7 +48,7 @@ body {
 }
 .pet-controls {
   position: absolute;
-  top: 6px;
+  bottom: 237px;
   right: 12px;
   display: flex;
   gap: 5px;
@@ -106,19 +106,21 @@ body.interactive .pet-controls {
 
 .stage {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: auto 0 0 auto;
+  width: 238px;
+  height: 270px;
+  justify-content: center;
   padding-bottom: 20px;
   z-index: 1;
 }
 .stage .robot,
 .stage .baseWrap {
-  transform: translateX(250px);
+  transform: none;
 }
 .stage .robot {
   width: 168px;
 }
+.stage .conversation-status { right: 8px; bottom: 4px; width: 222px; }
 .stage .baseWrap,
 .stage #baseImg {
   width: 238px;
@@ -149,18 +151,22 @@ body.interactive .pet-controls {
     calc(100% - 30px) 100%, 0 100%);
   isolation: isolate;
   position: absolute;
-  top: 24px;
+  bottom: 40px;
+  /* 短内容对齐头部；内容变长后向上扩展，底边仍留在可用屏幕内。 */
+  transform: translateY(min(0px, calc(100% - 220px)));
   left: 22px;
-  width: 610px;
-  height: 184px;
+  width: calc(100% - 260px);
+  height: auto;
+  max-height: calc(100% - 64px);
+  min-height: 184px;
   display: flex;
   flex-direction: column;
-  padding: 17px 108px 15px 44px;
+  padding: 20px 28px 22px 32px;
   color: #fff;
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
 }
-.pet-dialogue:not(:has(#pet-dialogue-text:not(:empty), #speechCaption:not([hidden]))) {
-  display: none;
+.pet-dialogue[hidden] {
+  display: none !important;
 }
 .pet-dialogue::before,
 .pet-dialogue::after {
@@ -172,6 +178,9 @@ body.interactive .pet-controls {
 .pet-dialogue::before {
   inset: 0;
   z-index: -3;
+  padding: 2px;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
   background:
     linear-gradient(90deg, #fff 0, var(--caption-accent) 22%, transparent 65%) 0 0 / 100% 2px no-repeat,
     linear-gradient(160deg, var(--caption-accent), #215079 38%, var(--caption-panel) 62%, var(--caption-accent));
@@ -179,13 +188,38 @@ body.interactive .pet-controls {
 .pet-dialogue::after {
   inset: 2px;
   z-index: -2;
+  background: color-mix(in srgb, var(--caption-panel) 70%, transparent);
+  background: linear-gradient(145deg,
+    color-mix(in srgb, color-mix(in srgb, var(--caption-panel), #a8e2ff 16%) 70%, transparent),
+    color-mix(in srgb, var(--caption-panel) 70%, transparent) 66%);
+  box-shadow: inset 0 1px 0 #d5f3ff45;
+  backdrop-filter: blur(14px) saturate(115%);
+}
+.pet-dialogue-frame {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: var(--caption-accent);
+  pointer-events: none;
+  clip-path: var(--caption-cut);
   background:
-    linear-gradient(var(--caption-accent), var(--caption-accent)) 23px 45px / 2px 27px no-repeat,
-    linear-gradient(90deg, var(--caption-accent), transparent) right 37px bottom 7px / 106px 2px no-repeat,
-    repeating-linear-gradient(90deg, #9fdcff12 0 1px, transparent 1px 19px) right / 110px 100% no-repeat,
-    repeating-linear-gradient(0deg, #9fdcff12 0 1px, transparent 1px 19px) right / 110px 100% no-repeat,
-    linear-gradient(120deg, var(--caption-panel), #051425f2 55%, #08162dcc);
-  box-shadow: inset 0 0 22px var(--caption-glow);
+    linear-gradient(currentColor, currentColor) left 32px top 12px / 70px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) right 12px top 12px / 26px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) right 12px top 12px / 2px 26px no-repeat,
+    linear-gradient(currentColor, currentColor) left 12px bottom 12px / 26px 2px no-repeat,
+    linear-gradient(currentColor, currentColor) left 12px bottom 12px / 2px 26px no-repeat,
+    linear-gradient(135deg, transparent 46%, currentColor 47% 53%, transparent 54%)
+      right 9px bottom 9px / 30px 30px no-repeat;
+}
+.pet-dialogue-frame::after {
+  content: '';
+  position: absolute;
+  left: 52px;
+  bottom: 12px;
+  width: 140px;
+  height: 3px;
+  background: repeating-linear-gradient(90deg, currentColor 0 24px, transparent 24px 31px);
+  opacity: .65;
 }
 .pet-dialogue-sweep {
   position: absolute;
@@ -201,8 +235,7 @@ body.interactive .pet-controls {
   width: 155px;
   background:
     radial-gradient(ellipse at center, #fff 0, var(--caption-accent) 25%, transparent 71%) top / 100% 5px no-repeat,
-    radial-gradient(ellipse at center, var(--caption-accent), transparent 71%) bottom / 100% 4px no-repeat,
-    linear-gradient(90deg, transparent, color-mix(in srgb, var(--caption-accent) 18%, transparent) 70%, transparent);
+    radial-gradient(ellipse at center, var(--caption-accent), transparent 71%) bottom / 100% 4px no-repeat;
   transform: translateX(-100%) skewX(-18deg);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -213,6 +246,13 @@ body.interactive .pet-controls {
   .pet-dialogue-sweep::before {
     animation: caption-sweep 2800ms cubic-bezier(.2, .45, .75, .9) infinite;
   }
+  .pet-dialogue-frame::after {
+    animation: caption-trace 2400ms ease-in-out infinite alternate;
+  }
+}
+@keyframes caption-trace {
+  from { opacity: .25; }
+  to { opacity: .95; }
 }
 @keyframes caption-open {
   0% { clip-path: inset(44% 94% 44% 0); opacity: .25; }
@@ -224,13 +264,13 @@ body.interactive .pet-controls {
   60%, 100% { transform: translateX(420%) skewX(-18deg); }
 }
 .pet-dialogue-copy {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
-  max-height: 3lh;
+  max-height: none;
   overflow: auto;
-  font-size: 24px;
+  font-size: 22px;
   scrollbar-width: none;
-  line-height: 36px;
+  line-height: 32px;
   letter-spacing: .025em;
   text-shadow: 0 1px 3px #051322;
   overflow-wrap: anywhere;
@@ -240,11 +280,17 @@ body.interactive .pet-controls {
 .pet-dialogue-copy::-webkit-scrollbar {
   display: none;
 }
+.pet-dialogue.is-compact:not(.with-chart) .pet-dialogue-copy,
+.pet-dialogue:not(.with-content):not(.with-chart):has(#speechCaption:not([hidden])) .pet-dialogue-copy {
+  font-size: 26px;
+  line-height: 38px;
+}
 .pet-dialogue-copy > p,
+.pet-dialogue-copy > #pet-dialogue-text,
 .pet-dialogue-copy > #speechCaption {
   white-space: pre-wrap;
 }
-.pet-dialogue-copy:has(#speechCaption:not([hidden])) #pet-dialogue-text {
+.pet-dialogue:not(.with-content):not(.with-chart) .pet-dialogue-copy:has(#speechCaption:not([hidden])) #pet-dialogue-text {
   display: none;
 }
 .pet-dialogue #speechCaption {
@@ -314,3 +360,241 @@ body.interactive .pet-controls {
 .pet-dialogue:has(#speechCaption:not([hidden])) .pet-dialogue-speaker::before {
   content: '小能回答';
 }
+
+.pet-dialogue.with-chart {
+  --caption-accent: #aebaff;
+  --caption-glow: #5858ef;
+  --caption-panel: #1c2552;
+}
+.pet-dialogue.with-chart #speechCaption,
+.pet-dialogue.with-content #speechCaption,
+.pet-dialogue.show-chart .pet-dialogue-copy {
+  display: none;
+}
+.pet-dialogue.with-chart #pet-dialogue-text,
+.pet-dialogue.with-content #pet-dialogue-text {
+  display: block;
+}
+.pet-dialogue-chart {
+  flex: none;
+  height: min(340px, calc(var(--pet-height, 720px) - 150px));
+  min-height: 0;
+}
+.pet-dialogue-copy p + p {
+  margin-top: 12px;
+}
+.pet-answer-table {
+  margin: 14px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: normal;
+}
+.pet-answer-table::-webkit-scrollbar { display: none; }
+.pet-answer-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 18px;
+  line-height: 1.65;
+  text-shadow: none;
+}
+.pet-answer-table th,
+.pet-answer-table td {
+  min-width: 90px;
+  padding: 10px 14px;
+  border: 1px solid #c5deff38;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pet-answer-table th {
+  color: #e7f7ff;
+  background: #a5dfff17;
+  font-weight: 600;
+  text-align: left;
+}
+.pet-answer-table tbody tr:nth-child(even) { background: #c1deff08; }
+.pet-dialogue-copy code { color: #ccefff; font: inherit; }
+.pet-dialogue-chart-toggle {
+  position: absolute;
+  top: 15px;
+  right: 28px;
+  padding: 2px 8px;
+  border: 1px solid #aebaff80;
+  border-radius: 4px;
+  background: #1d2b56;
+  color: #f6f7ff;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.pet-dialogue-chart-toggle:hover,
+.pet-dialogue-chart-toggle:focus-visible {
+  background: #354683;
+}
+
+/* 多轮对话沿用透明科技框，角色靠左右位置和气泡颜色区分。 */
+.chat-dialogue { min-height: 240px; padding: 22px 28px 30px; }
+.chat-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+  color: #a6eaff;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 1px;
+}
+.chat-activity { color: #b8c6e7; font-size: 12px; letter-spacing: .5px; }
+.chat-dialogue .pet-dialogue-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 0 2px 4px;
+  font-size: 22px;
+  line-height: 32px;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.chat-message { display: flex; flex-direction: column; gap: 6px; flex: none; min-width: 0; max-width: 92%; align-self: flex-start; }
+.chat-message-user { align-self: flex-end; max-width: 84%; }
+.chat-message-user .chat-message-name { align-self: flex-end; color: #91e8ff; }
+.chat-message-name { color: #b9c7ff; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: .5px; }
+.chat-bubble {
+  position: relative;
+  min-width: 100px;
+  padding: 12px 16px;
+  border: 1px solid #aebaff45;
+  border-left: 2px solid #b8c2ffb3;
+  border-radius: 0 12px 12px 12px;
+  background: #222f641f;
+  color: #fff;
+}
+.chat-message-user .chat-bubble {
+  border: 1px solid #63ddff4d;
+  border-right: 2px solid #72e4ffb3;
+  border-radius: 12px 0 12px 12px;
+  background: #218cce29;
+}
+.chat-message-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+::highlight(shantou-spoken-caption) {
+  color: #fff;
+  background-color: #54c7ff66;
+}
+.chat-message.has-table { max-width: 100%; width: 100%; }
+.chat-message-system .chat-bubble { border-color: #f7ca8a66; }
+.chat-message-system .chat-message-name { color: #f7ca8a; }
+.chat-dialogue .pet-answer-table { margin: 10px 0 0; }
+.chat-dialogue .pet-answer-table td,
+.chat-dialogue .pet-answer-table th { font-size: 17px; line-height: 26px; }
+.chat-message:has(.pet-dialogue-chart:not([hidden])) { max-width: 100%; width: 100%; }
+.chat-dialogue .pet-dialogue-chart { width: 100%; height: 310px; margin-top: 12px; }
+.chat-chart-error { margin-top: 10px; color: #ffcc93; font-size: 14px; }
+.chat-chart-error summary { cursor: pointer; }
+.chat-chart-error p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-chart-toggle {
+  display: block;
+  margin-top: 12px;
+  padding: 5px 10px;
+  border: 1px solid #aebaff66;
+  border-radius: 4px;
+  background: #14264d99;
+  color: #e4f1ff;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.chat-latest {
+  position: absolute;
+  bottom: 10px;
+  right: 30px;
+  padding: 3px 12px;
+  border: 1px solid #67ddff80;
+  border-radius: 4px;
+  background: #082946f2;
+  color: #a3edff;
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+  box-shadow: 0 0 12px #38cfff26;
+}
+.chat-latest[hidden], .chat-dialogue [hidden] { display: none !important; }
+.chat-chart-toggle:focus-visible, .chat-latest:focus-visible { outline: 2px solid #96ecff; outline-offset: 3px; }
+.chat-thinking { position: relative; display: flex; align-items: center; gap: 14px; min-width: 250px; overflow: hidden; }
+.chat-thinking-window { height: 32px; overflow: hidden; color: #c8d5ff; font-size: 17px; }
+.chat-thinking-track { display: flex; flex-direction: column; }
+.chat-thinking-track > span { height: 32px; line-height: 32px; white-space: nowrap; }
+.chat-thinking-orb { display: flex; align-items: center; gap: 4px; padding: 0 2px; height: 28px; }
+.chat-thinking-orb i { width: 4px; height: 12px; border-radius: 2px; background: #a5c3ff; box-shadow: 0 0 6px #709dff99; }
+.chat-thinking-scan { position: absolute; bottom: 0; left: 0; height: 1px; width: 60px; background: linear-gradient(90deg, transparent, #aeeaff, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-thinking-track { animation: chat-thought-scroll 3200ms linear infinite; }
+  .chat-thinking-orb i { animation: chat-thought-pulse 1000ms ease-in-out infinite alternate; }
+  .chat-thinking-orb i:nth-child(2) { animation-delay: -330ms; }
+  .chat-thinking-orb i:nth-child(3) { animation-delay: -660ms; }
+  .chat-thinking-scan { animation: chat-thought-scan 2400ms linear infinite; }
+}
+@keyframes chat-thought-scroll { to { transform: translateY(-64px); } }
+@keyframes chat-thought-pulse { from { transform: scaleY(.4); opacity: .45; } to { transform: scaleY(1); opacity: 1; } }
+@keyframes chat-thought-scan { from { transform: translateX(-60px); } to { transform: translateX(300px); } }
+
+/* 工具占一条 32px 状态栏；展开明细最多三行。 */
+.tool-card { width: 360px; max-width: 100%; color: #d7efff; }
+.tool-card-summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto 10px;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 32px;
+  overflow: hidden;
+  padding: 0 9px;
+  border: 1px solid #78d9f75c;
+  border-radius: 5px;
+  background: #082c4566;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+.tool-card-summary:disabled { cursor: default; }
+.tool-card-summary:disabled .tool-card-chevron { visibility: hidden; }
+.tool-card-summary:focus-visible { outline: 2px solid #9aecff; outline-offset: 3px; }
+.tool-card-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .3px; }
+.tool-card-time, .tool-card-item > span:last-child { color: #9db9cf; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11px; }
+.tool-card-icon { color: #80ddff; text-align: center; font-size: 14px; }
+.tool-card-chevron { color: #9bbad6; transition: transform 180ms; }
+.tool-card-summary[aria-expanded='true'] .tool-card-chevron { transform: rotate(180deg); }
+.tool-card[data-state='running'] .tool-card-summary::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: -40px;
+  width: 40px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #a8efff, transparent);
+  box-shadow: 0 0 6px #63e6ffb3;
+}
+.tool-card[data-state='completed'] .tool-card-icon { color: #88e4c4; }
+.tool-card[data-state='failed'] .tool-card-icon { color: #ffb1ab; }
+.tool-card[data-state='failed'] .tool-card-summary { border-color: #e8a9a563; }
+.tool-card[data-state='finished'] .tool-card-icon,
+.tool-card[data-state='cancelled'] .tool-card-icon { color: #a7b7c9; }
+.tool-card:not([data-state='running']) .tool-card-summary { background: #102b403d; }
+.tool-card-details { max-height: 96px; overflow: auto; scrollbar-width: none; padding: 2px 9px; border: 1px solid #78d9f726; border-top: 0; }
+.tool-card-details::-webkit-scrollbar { display: none; }
+.tool-card-item { display: flex; justify-content: space-between; gap: 12px; height: 30px; align-items: center; font-size: 11px; line-height: 18px; }
+.tool-card-item > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-message:has(.tool-card):not(.has-answer) .chat-bubble { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .tool-card[data-state='running'] .tool-card-summary::after { animation: tool-flow 2400ms linear infinite; }
+  .tool-card[data-state='running'] .tool-card-icon { animation: tool-pulse 1200ms ease-in-out infinite alternate; }
+}
+@keyframes tool-flow { to { left: 100%; } }
+@keyframes tool-pulse { from { opacity: .4; filter: drop-shadow(0 0 0 #63e6ff); } to { opacity: 1; filter: drop-shadow(0 0 4px #63e6ff); } }

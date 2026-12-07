@@ -1,5 +1,6 @@
 // 原创分层角色；语音、唤醒、打断和播放继续使用当前 SDK。
 import { RobotRig, mountAudioInlays } from './robot-rig.js';
+import { mountConversationStatus } from './conversation-status.js';
 const baseUrl = (new URLSearchParams(location.search).get('baseUrl') ?? '').replace(/\/+$/u, '');
 const baseWrap = document.getElementById('baseWrap');
 const baseImg = document.getElementById('baseImg');
@@ -9,6 +10,9 @@ if (desktop) document.documentElement.classList.add('desktop');
 const kylinDesktop = desktop && (await globalThis.petDesktop.getSettings()).linux;
 const robot = document.getElementById('robot');
 const rig = new RobotRig(robot);
+const conversationStatus = mountConversationStatus(document.querySelector('.stage'));
+let followupUntil = 0;
+let conversationSnapshot = {};
 let agent;
 let enabling = false;
 let disposed = false;
@@ -53,9 +57,11 @@ let captionsEnabled = localStorage.getItem('chaobao.captions') !== '0';
 let captionTimer;
 let captionQueue = [];
 let currentCaption;
+// 静默切屏期间临时隐藏气泡字幕，不写入 captions 偏好。
+let silentCaption = false, awaitingCaption = false;
 function renderCaption() {
   caption.textContent = (currentCaption?.text ?? '').replace(/<cite\b[^>]*>[\s\S]*?<\/cite>/giu, '').replace(/<cite\b[\s\S]*$/giu, '');
-  caption.hidden = !captionsEnabled || !caption.textContent;
+  caption.hidden = silentCaption || awaitingCaption || !captionsEnabled || !caption.textContent;
 }
 function clearCaption() {
   clearTimeout(captionTimer);
@@ -80,12 +86,28 @@ channel.addEventListener('message', ({ data: event }) => {
       localStorage.setItem('chaobao.captions', captionsEnabled ? '1' : '0');
       renderCaption();
     }
-    if (event.type === 'ack') {
+    if (event.type === 'ack' && !silentCaption) {
+      awaitingCaption = false;
       clearCaption();
       captionQueue.push({ text: event.text, durationMs: Math.max(1000, event.text.length * 250) });
       advanceCaption();
     }
+    if (event.type === 'silent-switch') {
+      silentCaption = event.active === true;
+      if (silentCaption) { awaitingCaption = true; clearCaption(); }
+      else renderCaption();
+    }
+    if (event.type === 'state' && event.state === 'LISTENING' && !silentCaption) {
+      awaitingCaption = false;
+      clearCaption();
+    }
+    if ((silentCaption || awaitingCaption) && event.type !== 'captions') return;
     if (event.type === 'utterance') {
+      // 桌面端独立累积全文，仅保留这里的唤醒应答；不再启动逐句字幕计时器。
+      if (desktop) {
+        clearCaption();
+        return;
+      }
       if (currentCaption && !currentCaption.turnId) clearCaption();
       captionQueue.push({ ...event });
       if (!currentCaption) advanceCaption();
@@ -252,18 +274,18 @@ function setLevel(level) {
 }
 
 function renderState() {
-  rig.setState(
-    failed
+  const state = failed
       ? 'ERROR'
       : enabling || reconnecting
         ? 'CONNECTING'
         : agent?.voice
           ? agent.state
-          : 'OFFLINE',
-  );
+          : 'OFFLINE';
+  rig.setState(state);
+  conversationStatus.update({ ...conversationSnapshot, state, followupUntil });
   renderAudioStatus();
   setAwake(
-    !!agent?.voice && ['LISTENING', 'THINKING', 'SPEAKING', 'INTERRUPT'].includes(agent.state),
+    !!agent?.voice && (conversationStatus.canAsk || ['LISTENING', 'THINKING', 'SPEAKING', 'INTERRUPT'].includes(agent.state)),
   );
   if (!agent?.voice || agent.state !== 'SPEAKING') setLevel(0);
 }
@@ -278,6 +300,7 @@ function showError(error) {
   setLevel(0);
   setAwake();
   rig.setState('ERROR');
+  conversationStatus.update({ state: 'ERROR', followupUntil: 0 });
   renderAudioStatus();
   if (desktop) dispatchEvent(new CustomEvent('avatar-voice-pending', { detail: false }));
 }
@@ -290,13 +313,22 @@ async function init() {
   if (disposed) return;
   agent = new ChaobaoAssistant({
     baseUrl, screenAvatar, guardLocalWakePlayback: kylinDesktop, stableSpeech: kylinDesktop,
+    answerCharts: desktop,
+    followSpokenCaptions: desktop,
   });
   if (kylinDesktop) {
     const { installPlaybackDiagnostics } = await import('/desktop/playback-diagnostics.js');
     installPlaybackDiagnostics(globalThis.petDesktop, agent);
   }
-  agent.on('state', renderState);
+  agent.on('state', (event) => {
+    conversationSnapshot = event;
+    followupUntil = event.followupUntil ?? 0;
+    if (agent.voice && agent.connection === 'connected' && playbackAccess !== 'blocked' &&
+        ['LISTENING', 'THINKING', 'SPEAKING'].includes(event.state)) failed = false;
+    renderState();
+  });
   agent.on('voice', (enabled) => {
+    if (!enabled) followupUntil = 0;
     if (enabled) failed = false;
     else playbackAccess = 'unknown';
     log(enabled ? '语音监听已开启' : '语音监听已关闭');
@@ -304,9 +336,8 @@ async function init() {
     if (desktop) dispatchEvent(new CustomEvent('avatar-voice', { detail: enabled }));
   });
   agent.on('wake', () => {
-    rig.setState('LISTENING');
-    renderAudioStatus();
-    setAwake(true);
+    if (agent.voice && agent.connection === 'connected' && playbackAccess !== 'blocked') failed = false;
+    renderState();
   });
   let pendingWakeCaption;
   agent.on('level', (level) => {
@@ -327,14 +358,14 @@ async function init() {
   });
   agent.on('event', (event) => {
     if (desktop) dispatchEvent(new CustomEvent('avatar-dialogue', { detail: event }));
-    if (!['captions', 'ack', 'utterance', 'alignment', 'interrupted', 'error', 'state'].includes(event.type)) return;
+    if (!['captions', 'ack', 'utterance', 'alignment', 'interrupted', 'error', 'state', 'silent-switch'].includes(event.type)) return;
     if (kylinDesktop && event.type === 'ack') {
       // 控制消息先到，等扬声器接收的远端音轨有声后再显示唤醒字幕。
       pendingWakeCaption = { event, expiresAt: performance.now() + 6000 };
       return;
     }
     if (
-      ['utterance', 'interrupted', 'error'].includes(event.type) ||
+      ['utterance', 'interrupted', 'error', 'silent-switch'].includes(event.type) ||
       (event.type === 'state' && event.state === 'IDLE')
     ) pendingWakeCaption = undefined;
     if (event.type === 'captions') {
@@ -343,6 +374,10 @@ async function init() {
     }
     subtitleChannel.postMessage(event);
   });
+  if (desktop) agent.on('captionPosition', (position) => {
+    dispatchEvent(new CustomEvent('avatar-dialogue', { detail: { type: 'caption-position', position } }));
+  });
+  if (desktop) addEventListener('avatar-clear-context', clearContext);
   agent.on('voice', (enabled) => {
     if (!enabled) {
       pendingWakeCaption = undefined;
@@ -352,11 +387,13 @@ async function init() {
   agent.on('transcript', ({ text, final }) => log(final ? '用户说:' : '识别中:', text));
   agent.on('delta', ({ text }) => log('回复增量:', text));
   agent.on('done', ({ text }) => log('回复:', text));
-  agent.on('error', showError);
+  // 单轮识别或回答失败由对话弹窗提示，语音连接状态由 SDK 单独报告。
+  agent.on('connectionError', showError);
   agent.on('notice', log);
   agent.on('connection', (connection) => {
     if (connection === 'reconnecting') {
       reconnecting = true;
+      failed = false;
       playbackAccess = 'unknown';
       setLevel(0);
       setAwake();
@@ -436,13 +473,16 @@ if (desktop) {
   document.addEventListener('pointerdown', retryVoice);
   document.addEventListener('keydown', retryVoice);
 }
+function clearContext() { agent?.clearContext(); }
 addEventListener('pagehide', () => {
+  removeEventListener('avatar-clear-context', clearContext);
   disposed = true;
   stopWorkstationPolling();
   microphonePermission?.removeEventListener('change', onMicrophonePermission);
   document.removeEventListener('pointerdown', retryVoice);
   document.removeEventListener('keydown', retryVoice);
   rig.destroy();
+  conversationStatus.destroy();
   void agent?.destroy().catch(log);
 });
 addEventListener('pageshow', (event) => {

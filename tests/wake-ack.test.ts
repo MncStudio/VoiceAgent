@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadWakeAck } from '../server/wake-ack';
+import { trimPcmEdges } from '../server/providers/pcm-edges';
 import { Conversation, type AudioOutput } from '../server/engine';
 import type { Providers } from '../server/providers/types';
 import type { ServerEvent } from '../shared/protocol';
@@ -78,9 +79,10 @@ describe('固定唤醒应答与正常音量', () => {
       ms: 0,
     });
     expect(write).toHaveBeenCalledTimes(1);
-    expect((write.mock.calls[0] as unknown as [Buffer])[0]).toEqual(
-      loadWakeAck('devtools/shantou/wake_ack.wav', '我在')!.pcm,
-    );
+    const recorded = loadWakeAck('devtools/shantou/wake_ack.wav', '我在')!.pcm;
+    // 送出去的是削掉 220ms 前导静音的那版：正文不变、出声更快。
+    expect((write.mock.calls[0] as unknown as [Buffer])[0]).toEqual(trimPcmEdges(recorded));
+    expect((write.mock.calls[0] as unknown as [Buffer])[0].length).toBeLessThan(recorded.length);
   });
   it('冷启动合成超过旧的 1.5 秒限制仍然播放，不再悄悄跳过', async () => {
     const { c, events } = harness('冷启动应答校验', {

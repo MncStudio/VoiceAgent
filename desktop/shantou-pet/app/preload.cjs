@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld(
     beginDrag: () => ipcRenderer.send('pet:begin-drag'),
     move: () => ipcRenderer.send('pet:move'),
     endDrag: () => ipcRenderer.send('pet:end-drag'),
+    onPlacement: (handler) => {
+      const listener = (_event, placement) => handler(placement);
+      ipcRenderer.on('pet:placement', listener);
+      return () => ipcRenderer.removeListener('pet:placement', listener);
+    },
     voiceChanged: (value) => ipcRenderer.send('pet:voice-changed', value === true),
     onPlaybackDiagnostic: (handler) => {
       const listener = (_event, command, id) => handler(command, id);

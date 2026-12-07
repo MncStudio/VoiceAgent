@@ -66,3 +66,45 @@ it('介绍式提问匹配切屏，否定或同句多目标时不发包', async (
   });
   expect(status).toBe('sent');
 });
+
+it('整句没有精确命中时按编辑距离容错切屏', () => {
+  const rules = [
+    { title: '主题宣传片', keywords: ['主题宣传片'], point: 'PLAY_VIDEO' },
+    { title: '发展规划', keywords: ['十五五发展规划'], point: 'OPEN_DOCUMENT' },
+  ];
+  const fuzzy = compileVoicePointRules(rules, { fuzzy: true });
+  const exact = compileVoicePointRules(rules);
+  expect(fuzzy('打开主题宣传骗').map((rule) => rule.point)).toEqual(['PLAY_VIDEO']);
+  expect(fuzzy('看一下十五五发展规化').map((rule) => rule.point)).toEqual(['OPEN_DOCUMENT']);
+  expect(exact('打开主题宣传骗')).toEqual([]);
+  expect(fuzzy('你好')).toEqual([]);
+});
+
+it('有精确命中时不做容错，避免把唯一指令变成多条', () => {
+  const match = compileVoicePointRules(
+    [
+      { title: '企业文化', keywords: ['企业文化'], point: 'CULTURE' },
+      { title: '党建工作', keywords: ['党建工作'], point: 'PARTY_WORK' },
+    ],
+    { fuzzy: true },
+  );
+  // 后半句“党建工做”是近音误识别，但整句已有精确命中，不应再触发第二条指令。
+  expect(match('介绍一下企业文化，再说说党建工做').map((rule) => rule.point)).toEqual(['CULTURE']);
+});
+
+it('两个字的词不参与容错', () => {
+  const match = compileVoicePointRules([{ title: '返回首页', keywords: ['返回'], point: 'BACK' }], {
+    fuzzy: true,
+  });
+  expect(match('请再翻回首页')).toEqual([]);
+});
+
+it('收集整棵树的关键词供纠错词表使用', async () => {
+  const { collectKeywords } = await import('../server/voice-point-rules');
+  const keywords = collectKeywords([
+    { title: '展厅', children: [{ title: 'a', keywords: ['主题宣传片', '宣传片'], point: 1 }] },
+    { title: 'b', keywords: ['十五五发展规划'], point: 2 },
+  ]);
+  expect(keywords).toEqual(['主题宣传片', '宣传片', '十五五发展规划']);
+});
+

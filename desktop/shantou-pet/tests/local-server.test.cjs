@@ -29,7 +29,7 @@ test('本地代理只提供桌宠资源，保留服务前缀并转发控制 WebS
     assert.equal(page.status, 200);
     assert.match(await page.text(), /\/desktop\/pet\.js/);
     assert.match(page.headers.get('content-security-policy'), /object-src 'none'/);
-    for (const route of ['/pet/avatar.css', '/pet/robot-rig.js', '/pet/robot-rig.svg'])
+    for (const route of ['/pet/avatar.css', '/pet/robot-rig.js', '/pet/robot-rig.svg', '/pet/conversation-status.js', '/desktop/chat-dialogue.js', '/desktop/tool-card.js'])
       assert.equal((await fetch(local.origin + route)).status, 200);
     for (const route of ['/.env', '/app/main.cjs', '/pet/../../package.json'])
       assert.equal((await fetch(local.origin + route)).status, 404);

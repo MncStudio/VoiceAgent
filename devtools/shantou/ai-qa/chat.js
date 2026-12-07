@@ -1,5 +1,8 @@
 const $ = (id) => document.getElementById(id);
 const baseUrl = (new URLSearchParams(location.search).get('baseUrl') ?? '').replace(/\/+$/u, '');
+const sso = (path) => `${baseUrl}/api/qa/sso${path}`;
+const auth = { enabled: false, user: null };
+let authBlocked = false;
 const form = $('chat-form'),
   input = $('question'),
   messages = $('messages');
@@ -22,6 +25,78 @@ function error(text = '') {
   $('error').textContent = text;
   $('error').hidden = !text;
 }
+function cleanUrl() {
+  const params = new URLSearchParams(location.search);
+  for (const key of ['code', 'state', 'sso_error', 'sso_msg']) params.delete(key);
+  const query = params.toString();
+  history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
+}
+async function requestJson(url, init) {
+  try {
+    const response = await fetch(url, { credentials: 'same-origin', ...init });
+    const result = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, result };
+  } catch {
+    return { ok: false, status: 0, result: null };
+  }
+}
+function setUser(user) {
+  auth.user = user;
+  $('account-name').textContent = user.name || user.account || '已登录';
+  $('account').title = user.account || '';
+  $('account').hidden = false;
+}
+function blockAuth(text) {
+  authBlocked = true;
+  input.disabled = true;
+  $('send').disabled = true;
+  error(text);
+}
+/**
+ * 门户单点登录：带 code 先换本服务登录态，没登录整页跳统一认证。
+ * 服务端没开（展厅/桌面）或跨域接入时保持原样，不能把页面锁死。
+ */
+async function initAuth() {
+  if (baseUrl) {
+    try {
+      if (new URL(baseUrl, location.href).origin !== location.origin) return;
+    } catch {
+      return;
+    }
+  }
+  const params = new URLSearchParams(location.search);
+  const callbackCode = params.get('code');
+  const callbackState = params.get('state') ?? '';
+  const callbackError = params.get('sso_error');
+  const callbackMessage = params.get('sso_msg') ?? '';
+  if (callbackCode || callbackError) cleanUrl();
+  const status = await requestJson(sso('/status'));
+  if (!status.ok || !status.result?.enabled) return;
+  auth.enabled = true;
+  if (callbackError) {
+    blockAuth(callbackMessage || '统一认证登录失败，请关闭页面后从门户重新进入。');
+    return;
+  }
+  if (callbackCode) {
+    const { ok, result } = await requestJson(sso('/callback'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: callbackCode, state: callbackState }),
+    });
+    if (!ok || !result?.user) {
+      blockAuth(result?.error || '统一认证登录失败，请关闭页面后从门户重新进入。');
+      return;
+    }
+    setUser(result.user);
+    return;
+  }
+  if (status.result.user) {
+    setUser(status.result.user);
+    return;
+  }
+  location.replace(sso('/login'));
+}
+const authReady = initAuth().catch(() => {});
 function scroll(force = false) {
   if (force || conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 180)
     conversation.scrollTop = conversation.scrollHeight;
@@ -74,6 +149,8 @@ function history(question) {
 }
 
 async function submit() {
+  await authReady;
+  if (authBlocked) return;
   const question = input.value.trim();
   if (!question || active) return;
   if (question.length > 2000) {
@@ -111,6 +188,10 @@ async function submit() {
       signal: run.controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 401) {
+        location.replace(sso('/login'));
+        return;
+      }
       const result = await response.json().catch(() => ({}));
       throw new Error(result.error || `服务暂不可用（HTTP ${response.status}），请稍后重试。`);
     }
@@ -279,5 +360,9 @@ addEventListener('pagehide', () => {
     active.discarded = true;
     active.controller.abort();
   }
+});
+$('logout').addEventListener('click', async () => {
+  const { result } = await requestJson(sso('/logout'), { method: 'POST' });
+  location.replace(result?.logoutUrl || location.pathname);
 });
 inputChanged();
